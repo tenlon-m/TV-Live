@@ -33,4 +33,13 @@
     </Content>
   </ItemGroup>
 
+  <!-- 同一份网页核心再嵌进 exe 一份：应用内自更新只替换 exe，也能把新版页面一起带来
+       （否则 exe 换了、旁边的 wwwroot 还是旧的，界面和版本号都不会变） -->
+  <ItemGroup>
+    <EmbeddedResource Include="wwwroot\**\*.*">
+      <LogicalName>web/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+      <WithCulture>false</WithCulture>
+    </EmbeddedResource>
+  </ItemGroup>
+
 </Project>

@@ -1275,7 +1275,11 @@
           if (!d || typeof d !== 'object' || d.type !== 'updprog') return;
           if (typeof d.pct === 'number') {
             updBar(d.pct);
-            updTip('正在下载新版本… ' + d.pct.toFixed(0) + '%');
+            var mb = function (n) { return (n / 1048576).toFixed(1); };
+            var detail = (d.got && d.total)
+              ? mb(d.got) + ' / ' + mb(d.total) + ' MB，' + d.pct.toFixed(0) + '%'
+              : (d.got ? mb(d.got) + ' MB，' : '') + d.pct.toFixed(0) + '%';
+            updTip('正在下载新版本… ' + detail);
           }
         });
       }

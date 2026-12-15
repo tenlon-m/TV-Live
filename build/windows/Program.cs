@@ -158,6 +158,11 @@ namespace TvPlayer
         /// 永远不生效——改了页面看不出变化，就只能重新 publish。
         private string ResolveWebRoot(out string entryHtml)
         {
+            // 先试内嵌前端（发布版）：应用内自更新只替换 exe，也要能把新版页面一起带来
+            string packed = ExtractEmbeddedWeb(out entryHtml);
+            if (packed != null) return packed;
+
+            // 开发态（未嵌资源）才回退到目录探测
             string baseDir = AppContext.BaseDirectory;
             string exeDir = baseDir;
             try
@@ -184,6 +189,78 @@ namespace TvPlayer
             throw new DirectoryNotFoundException(
                 "找不到网页核心目录 wwwroot。\n请确认 wwwroot 文件夹与本程序放在同一目录。\n已尝试：\n" +
                 string.Join("\n", candidates));
+        }
+
+        /// 把 exe 内嵌的网页核心解包到 %LOCALAPPDATA%\TvPlayerWin\web\<版本>\，返回该目录。
+        /// 版本目录带 .stamp 标记（文件数|版本号），已完整解过就直接复用；旧版本目录顺手清掉。
+        /// 没有内嵌资源（开发构建）时返回 null，让调用方回退到目录探测。
+        private string ExtractEmbeddedWeb(out string entryHtml)
+        {
+            entryHtml = null;
+            var asm = typeof(MainForm).Assembly;
+            var names = new System.Collections.Generic.List<string>();
+            foreach (var n in asm.GetManifestResourceNames())
+            {
+                if (n.StartsWith("web/", StringComparison.Ordinal)) names.Add(n);
+            }
+            if (names.Count == 0) return null;
+
+            string root = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "TvPlayerWin", "web", AppVersion);
+            string stampFile = Path.Combine(root, ".stamp");
+            string want = names.Count + "|" + AppVersion;
+
+            string entry = FirstEntryHtml(root);
+            bool ready = entry != null && File.Exists(stampFile)
+                         && string.Equals(File.ReadAllText(stampFile).Trim(), want, StringComparison.Ordinal);
+
+            if (!ready)
+            {
+                try
+                {
+                    if (Directory.Exists(root)) Directory.Delete(root, true);
+                }
+                catch { }
+                Directory.CreateDirectory(root);
+                foreach (var n in names)
+                {
+                    string rel = n.Substring(4).Replace('\\', '/');
+                    string dst = Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar));
+                    try
+                    {
+                        string parent = Path.GetDirectoryName(dst);
+                        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                        using (var s = asm.GetManifestResourceStream(n))
+                        using (var f = File.Create(dst))
+                        {
+                            if (s != null) s.CopyTo(f);
+                        }
+                    }
+                    catch (Exception) { }
+                }
+                try { File.WriteAllText(stampFile, want); } catch { }
+                entry = FirstEntryHtml(root);
+            }
+
+            // 清理其它版本的解包目录（每个版本约 1.5 MB，不清会一直累积）
+            try
+            {
+                string parent = Path.GetDirectoryName(root);
+                if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+                {
+                    foreach (var d in Directory.GetDirectories(parent))
+                    {
+                        if (string.Equals(Path.GetFullPath(d), Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase)) continue;
+                        try { Directory.Delete(d, true); } catch { }
+                    }
+                }
+            }
+            catch { }
+
+            if (entry == null) return null;
+            entryHtml = entry;
+            return root;
         }
 
         /// 返回目录根下唯一的入口 HTML 文件名（排除 delivery、history 等子目录）
@@ -1052,32 +1129,40 @@ setTimeout(function(){ if (window.__tvHostReady) window.__tvHostReady(); }, 80);
             string tmp = Path.Combine(dir, fileName);
             try
             {
-                using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+                // 无进展看门狗：慢速网络（本机实测 141 MB 要跑好几分钟）不能被误杀，
+                // 只有连续 90 秒一个字节都没收到才算走不通
+                long lastTick = DateTime.UtcNow.Ticks;
+                Interlocked.Exchange(ref _dlLastTicks, lastTick);
+                var startedAt = DateTime.UtcNow;
+                var work = DownloadToFile(url, tmp);
+                while (!work.IsCompleted)
                 {
-                    req.Headers.TryAddWithoutValidation("User-Agent", "TvLivePlayer/" + AppVersion);
-                    using (var resp = await RelayHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead))
+                    var tick = await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(5)));
+                    if (tick == work) break;
+                    long seen = Interlocked.Read(ref _dlLastTicks);
+                    if (DateTime.UtcNow.Ticks - seen > TimeSpan.FromSeconds(90).Ticks)
                     {
-                        if (!resp.IsSuccessStatusCode)
-                            return new { ok = false, message = "下载失败：HTTP " + (int)resp.StatusCode };
-                        long total = resp.Content.Headers.ContentLength ?? -1;
-                        using (var src = await resp.Content.ReadAsStreamAsync())
-                        using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+                        try { if (File.Exists(tmp) && new FileInfo(tmp).Length < 1024 * 512) File.Delete(tmp); } catch { }
+                        return new
                         {
-                            byte[] buf = new byte[81920];
-                            long got = 0; int n; int lastPct = -1;
-                            while ((n = await src.ReadAsync(buf, 0, buf.Length)) > 0)
-                            {
-                                await dst.WriteAsync(buf, 0, n);
-                                got += n;
-                                if (total > 0)
-                                {
-                                    int pct = (int)Math.Min(100, got * 100 / total);
-                                    if (pct != lastPct) { lastPct = pct; PushUpdateProgress(pct); }
-                                }
-                            }
-                        }
+                            ok = false,
+                            message = "下载中断：90 秒没有收到新数据。本机网络可能连不上 GitHub 附件服务器，"
+                                    + "请点下方「打开下载页」用浏览器或下载工具下载，再手动覆盖本程序。"
+                        };
+                    }
+                    if (DateTime.UtcNow - startedAt > TimeSpan.FromMinutes(20))
+                    {
+                        try { if (File.Exists(tmp) && new FileInfo(tmp).Length < 1024 * 512) File.Delete(tmp); } catch { }
+                        return new
+                        {
+                            ok = false,
+                            message = "下载太慢，20 分钟没下完，已停止。请点下方「打开下载页」用浏览器或下载工具下载，再手动覆盖本程序。"
+                        };
                     }
                 }
+                string err = await work;
+                if (err != null) return new { ok = false, message = err };
+
                 var fi = new FileInfo(tmp);
                 if (!fi.Exists || fi.Length < 1024 * 512)
                     return new { ok = false, message = "下载的文件不完整（" + (fi.Exists ? fi.Length : 0) + " 字节）" };
@@ -1097,19 +1182,67 @@ setTimeout(function(){ if (window.__tvHostReady) window.__tvHostReady(); }, 80);
             }
         }
 
-        private void PushUpdateProgress(double pct)
+        /// 把 url 下载到 path：成功返回 null，失败返回给用户看的原因（进度边走边回推）
+        private async Task<string> DownloadToFile(string url, string path)
+        {
+            try
+            {
+                using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+                {
+                    req.Headers.TryAddWithoutValidation("User-Agent", "TvLivePlayer/" + AppVersion);
+                    using (var resp = await RelayHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead))
+                    {
+                        if (!resp.IsSuccessStatusCode) return "下载失败：HTTP " + (int)resp.StatusCode;
+                        long total = resp.Content.Headers.ContentLength ?? -1;
+                        using (var src = await resp.Content.ReadAsStreamAsync())
+                        using (var dst = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+                        {
+                            byte[] buf = new byte[81920];
+                            long got = 0; int lastPct = -1;
+                            while (true)
+                            {
+                                int n = await src.ReadAsync(buf, 0, buf.Length);
+                                if (n <= 0) break;
+                                await dst.WriteAsync(buf, 0, n);
+                                got += n;
+                                Interlocked.Exchange(ref _dlLastTicks, DateTime.UtcNow.Ticks);
+                                if (total > 0)
+                                {
+                                    int pct = (int)Math.Min(100, got * 100 / total);
+                                    if (pct != lastPct || got % (4 * 1024 * 1024) < 81920)
+                                    {
+                                        lastPct = pct;
+                                        PushUpdateProgress(pct, got, total);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return "下载失败：" + ex.Message;
+            }
+        }
+
+        private void PushUpdateProgress(double pct, long got = 0, long total = 0)
         {
             try
             {
                 var core = _web != null ? _web.CoreWebView2 : null;
                 if (core == null) return;
+                // 带上已下载字节与总字节：141 MB 在慢速网络下百分比长时间不动，页面上要能看出还在走
                 core.PostWebMessageAsJson("{\"type\":\"updprog\",\"pct\":" +
-                    pct.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "}");
+                    pct.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) +
+                    ",\"got\":" + got + ",\"total\":" + total + "}");
             }
             catch { }
         }
 
         /// 写一个 detached 的 PowerShell：等本进程退出 → 覆盖 exe → 重启 → 清理自己
+        private long _dlLastTicks;   // 最后一次收到数据的时刻（无进展看门狗用）
         private void StartReplaceAndExit(string self, string tmp)
         {
             int pid = Environment.ProcessId;
