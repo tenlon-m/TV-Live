@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<!-- 电视直播播放器 · 共用核心界面（Windows exe / 安卓电视 apk 共用本文件） -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>电视直播播放器</title>
+<style>
+/* SECTION: tokens */
+:root{
+  --bg:#080d1a; --bg2:#0e1526; --panel:#141d33; --panel2:#1b2743;
+  --line:#26335a; --txt:#e8eefc; --txt-dim:#93a3c8; --txt-mute:#63749c;
+  --accent:#ffab2e; --accent2:#3d7bff; --ok:#37d39a; --warn:#ff7a6b;
+  --radius:14px; --shadow:0 18px 44px rgba(0,0,0,.45);
+  --fs-base:16px; --row-h:52px;
+}
+/* TV 模式：字号与触控/遥控焦点尺寸整体放大 */
+body.tv{ --fs-base:19px; --row-h:66px; }
+/* TV 模式永远隐藏键盘按键提示（遥控器场景无意义，且占两行控制栏空间） */
+body.tv .kbd{display:none}
+/* TV 模式：分组条改单行横向滚动（电视 UI 惯例）——纵向堆叠的 chips 是侧栏吃高度的大头，
+   分组多时最多占 1/3 屏高，频道列表只剩一两行，是"界面堆在一起"的主因 */
+body.tv .groups{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:none}
+body.tv .chip{flex:0 0 auto;white-space:nowrap}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:radial-gradient(1200px 700px at 80% -10%,#17243f 0%,var(--bg) 60%);
+  color:var(--txt); font-size:var(--fs-base); line-height:1.5;
+  font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;
+  overflow:hidden;
+}
+button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#2c3a60;border-radius:9px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* SECTION: layout */
+#app{display:flex;flex-direction:column;height:100%}
+.topbar{
+  display:flex;align-items:center;gap:14px;padding:12px 18px;
+  background:linear-gradient(180deg,rgba(27,39,67,.95),rgba(20,29,51,.9));
+  border-bottom:1px solid var(--line);flex:0 0 auto;
+}
+.brand{display:flex;align-items:center;gap:11px;font-weight:700;letter-spacing:.5px}
+.brand .mark{
+  width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+  background:linear-gradient(135deg,var(--accent),#ff6b3d);color:#1b1204;font-size:15px;font-weight:800;
+  box-shadow:0 4px 14px rgba(255,140,40,.35);
+}
+.brand small{display:block;font-size:11px;color:var(--txt-mute);font-weight:400;letter-spacing:1.5px}
+.spacer{flex:1}
+.badge{
+  font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);
+  background:var(--panel2);color:var(--txt-dim);white-space:nowrap;
+}
+.badge.live{border-color:rgba(55,211,154,.5);color:var(--ok)}
+.badge.native{border-color:rgba(61,123,255,.5);color:#8fb4ff}
+.badge.stub{border-color:rgba(255,122,107,.45);color:#ffb0a5}
+.btn{
+  padding:9px 16px;border-radius:10px;border:1px solid var(--line);
+  background:var(--panel2);cursor:pointer;transition:.16s;white-space:nowrap;
+}
+.btn:hover{background:#243257;border-color:#38507f}
+.btn.primary{background:linear-gradient(135deg,var(--accent),#ff7a3d);border-color:transparent;color:#20140a;font-weight:700}
+.btn.ghost{background:transparent}
+.btn.sm{padding:6px 11px;font-size:13px;border-radius:8px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+
+.stage{display:flex;flex:1;min-height:0}
+/* SECTION: channel panel */
+.panel{
+  flex:0 0 330px;min-width:300px;display:flex;flex-direction:column;
+  background:var(--bg2);border-right:1px solid var(--line);min-height:0;
+  overflow:hidden; /* 防止内容溢出面板遮挡播放区 */
+}
+/* TV 侧栏按视口比例收缩：盒子视口多为 960~1080px，固定 400px 会吃掉近半宽度 */
+body.tv .panel{flex:0 0 32%;min-width:290px;max-width:440px}
+/* 面板头可收缩：分组 chips 过多时由 .groups 自身滚动，不挤压频道列表 */
+.panel-head{padding:12px 14px 8px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;flex:0 1 auto;min-height:0}
+.search{
+  display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);
+  border-radius:10px;padding:0 11px;flex:0 0 auto;
+}
+.search input{background:transparent;border:0;outline:0;padding:10px 0;width:100%}
+.search input::placeholder{color:var(--txt-mute)}
+.groups{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;flex:0 1 auto;min-height:0;overflow-y:auto;max-height:32vh;padding-bottom:2px}
+.chip{
+  font-size:12.5px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);
+  background:var(--panel);color:var(--txt-dim);cursor:pointer;
+}
+.chip.on{background:var(--accent);border-color:transparent;color:#20140a;font-weight:700}
+.list{flex:1;overflow-y:auto;padding:8px 8px 24px;min-height:0}
+.ch{
+  display:flex;align-items:center;gap:11px;min-height:var(--row-h);padding:7px 11px;
+  border-radius:11px;border:1px solid transparent;cursor:pointer;margin-bottom:4px;
+}
+.ch:hover{background:var(--panel)}
+.ch .no{width:34px;flex:0 0 34px;text-align:center;color:var(--txt-mute);font-size:13px;font-variant-numeric:tabular-nums}
+.ch .logo{
+  width:38px;height:26px;flex:0 0 38px;border-radius:5px;background:#22304f;
+  display:grid;place-items:center;font-size:11px;color:var(--txt-dim);overflow:hidden;
+}
+.ch .logo img{width:100%;height:100%;object-fit:contain}
+.ch .meta{flex:1;min-width:0}
+.ch .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .sub{font-size:11.5px;color:var(--txt-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .hd{font-size:10.5px;padding:1px 6px;border-radius:4px;background:#22304f;color:#8fb4ff;letter-spacing:.4px}
+.ch.on{background:linear-gradient(90deg,rgba(255,171,46,.19),rgba(255,171,46,.04));border-color:rgba(255,171,46,.55)}
+.ch.on .no{color:var(--accent);font-weight:800}
+.empty{padding:34px 18px;text-align:center;color:var(--txt-mute)}
+.empty h4{color:var(--txt-dim);margin-bottom:8px;font-size:15px}
+
+/* SECTION: player */
+.view{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.screen{
+  flex:1;position:relative;background:#05070f;min-height:0;
+  display:grid;place-items:center;overflow:hidden;
+}
+.screen video{width:100%;height:100%;object-fit:contain;background:#000}
+/* CSS 兜底全屏：WebView 无 HTML5 requestFullscreen 或被策略拒绝时，画面区铺满视口。
+   注意：不能用 inset:0 简写——老 WebView（盒子常见）不认识会整条丢弃，必须显式四边坐标 */
+#screen:fullscreen,#screen:-webkit-full-screen{width:100%;height:100%;background:#000}
+body.fs .screen{position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;z-index:200;background:#000}
+body.fs .topbar,body.fs .panel,body.fs .controls{visibility:hidden}
+/* 原生播放器覆盖层：由安卓/Windows 宿主在视频区放置真实 surface */
+.screen .native-host{position:absolute;inset:0;background:#000;display:none}
+body.native-video .native-host{display:block}
+body.native-video video{visibility:hidden}
+.overlay{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;pointer-events:none}
+.overlay .box{
+  pointer-events:auto;max-width:520px;background:rgba(11,17,31,.86);border:1px solid var(--line);
+  border-radius:var(--radius);padding:24px 26px;box-shadow:var(--shadow);backdrop-filter:blur(6px);
+}
+.overlay h3{margin-bottom:10px;font-size:18px}
+.overlay p{color:var(--txt-dim);font-size:14px;margin-bottom:6px}
+.overlay .row{display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap}
+.spinner{
+  width:44px;height:44px;border-radius:50%;border:3px solid #2a3860;border-top-color:var(--accent);
+  animation:spin 1s linear infinite;margin:0 auto 14px;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+.hidden{display:none!important}
+
+.osd{
+  position:absolute;left:0;right:0;bottom:0;padding:14px 18px;
+  background:linear-gradient(0deg,rgba(5,7,15,.9),transparent);
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;transition:opacity .3s;
+}
+.osd .t{font-weight:700;font-size:17px}
+.osd .g{font-size:12.5px;color:var(--txt-mute)}
+.osd .st{font-size:12.5px;color:var(--ok)}
+.osd .st.err{color:var(--warn)}
+.controls{
+  flex:0 0 auto;display:flex;align-items:center;gap:9px;padding:11px 16px;
+  background:var(--panel);border-top:1px solid var(--line);flex-wrap:wrap;
+}
+.ico{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;
+  border:1px solid var(--line);background:var(--panel2);cursor:pointer;font-size:15px}
+.ico:hover{background:#243257}
+.ico.big{width:46px;height:46px;font-size:18px}
+.vol{width:130px;accent-color:var(--accent)}
+.kbd{font-size:12px;color:var(--txt-mute);margin-left:auto}
+.kbd b{color:var(--txt-dim);background:var(--panel2);border:1px solid var(--line);
+  border-radius:5px;padding:1px 6px;font-weight:600;margin-right:3px}
+/* 时移进度条与回直播按钮 */
+.seekbox{display:inline-flex;align-items:center;gap:8px}
+.seek{width:170px;accent-color:var(--accent2)}
+.seeklbl{font-size:12px;color:var(--txt-dim);font-variant-numeric:tabular-nums;min-width:84px;white-space:nowrap}
+#btnLive{border-color:rgba(255,122,107,.55);color:#ffb0a5;font-weight:600}
+
+/* SECTION: AI 实时字幕（识别 + 翻译） */
+/* 未开启也给个淡青描边，让「AI字幕」在密集按钮里能被一眼看到 */
+#btnSub{border-color:rgba(94,240,255,.5);color:#a8e9ff;font-weight:600}
+#btnSub.on{background:linear-gradient(135deg,var(--accent2),#5f8dff);border-color:transparent;color:#fff;font-weight:700}
+#btnSubCfg{padding:5px 8px;font-size:13px;line-height:1}
+
+/* 字幕层锚在 .screen（position:relative）底部正中；bottom 留出控制栏与安全边距 */
+#subBox{
+  position:absolute;left:0;right:0;bottom:58px;z-index:8;
+  display:flex;flex-direction:column;align-items:center;gap:8px;
+  padding:0 3%;pointer-events:none;text-align:center;
+}
+#subBox>div{
+  max-width:92%;padding:10px 24px;border-radius:14px;
+  background:rgba(0,0,0,.78);line-height:1.32;word-break:break-word;
+  text-shadow:0 3px 12px rgba(0,0,0,.95);
+}
+#subLineMain{font-size:var(--sub-fs,60px);font-weight:800;color:#fff;letter-spacing:.5px}
+#subLinePrev{font-size:calc(var(--sub-fs,60px) * .55);color:#cfe0ff;opacity:.7}
+#subLineOrig{font-size:calc(var(--sub-fs,60px) * .5);color:#ffd9a0}
+body.tv #subBox{bottom:78px}
+body.fs #subBox{bottom:9vh}
+
+/* 运行状态只占一行小字，绝不铺满画面（长报错由 JS 截断） */
+#subState{
+  position:absolute;left:14px;top:10px;z-index:9;pointer-events:none;
+  max-width:min(520px,46%);font-size:13px;line-height:1.4;padding:5px 11px;border-radius:10px;
+  background:rgba(0,0,0,.62);color:#ffd9a0;border:1px solid rgba(255,171,46,.35);
+  text-align:left;opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+#subState.live{color:#b6f3d9;border-color:rgba(55,211,154,.45)}
+#subState.err{color:#ffc7bf;border-color:rgba(255,122,107,.5)}
+
+/* 全屏时控制栏整体隐藏，字幕必须留一个常驻浮标，否则找不到入口 */
+.fsbtn{
+  position:absolute;left:14px;top:12px;z-index:9;display:none;align-items:center;gap:7px;
+  padding:9px 16px;border-radius:999px;border:1px solid rgba(140,200,255,.4);
+  background:rgba(8,14,28,.6);color:#c9e6ff;font-size:15px;font-weight:600;
+  cursor:pointer;opacity:.55;transition:opacity .2s,background .2s;
+}
+.fsbtn:hover{opacity:1}
+.fsbtn.on{opacity:.96;background:linear-gradient(135deg,rgba(42,99,255,.92),rgba(122,77,255,.92));
+  color:#fff;border-color:transparent;box-shadow:0 6px 18px rgba(60,110,255,.35)}
+body.fs .fsbtn{display:inline-flex}
+body.tv .fsbtn{font-size:17px;padding:11px 19px;top:16px;left:18px}
+
+/* 字幕设置弹窗里的两列小表单 */
+.subgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.subout{background:#0a1120;border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+  font-size:12.5px;color:#9fb6e6;white-space:pre-wrap;line-height:1.65;margin-top:10px}
+@media (max-width:760px){.subgrid{grid-template-columns:1fr}}
+
+/* SECTION: modal */
+.mask{position:fixed;inset:0;background:rgba(4,7,14,.74);display:grid;place-items:center;
+  padding:20px;z-index:60;backdrop-filter:blur(3px)}
+.sheet{
+  width:min(880px,100%);max-height:92vh;overflow:auto;background:var(--bg2);
+  border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);
+}
+.sheet-head{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.sheet-head h3{font-size:18px}
+.sheet-body{padding:18px 20px}
+.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+.tab{padding:8px 15px;border-radius:9px;border:1px solid var(--line);background:var(--panel);
+  color:var(--txt-dim);cursor:pointer}
+.tab.on{background:var(--accent2);border-color:transparent;color:#fff;font-weight:700}
+.drop{
+  border:2px dashed #33456f;border-radius:12px;padding:26px;text-align:center;color:var(--txt-dim);cursor:pointer;
+}
+.drop:hover{border-color:var(--accent2);background:rgba(61,123,255,.07)}
+textarea.code{
+  width:100%;min-height:190px;background:#0a1120;border:1px solid var(--line);border-radius:11px;
+  padding:13px;font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;resize:vertical;line-height:1.55;
+}
+input.field,select.field{width:100%;background:#0a1120;border:1px solid var(--line);border-radius:10px;padding:11px 13px;outline:0}
+input.field:focus,textarea.code:focus{border-color:var(--accent2)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px}
+.hint{font-size:12.5px;color:var(--txt-mute);margin-top:9px}
+.hint code{background:#0a1120;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:#9fb6e6}
+.srcrow{display:flex;align-items:center;gap:11px;padding:11px 13px;border:1px solid var(--line);
+  border-radius:11px;background:var(--panel);margin-bottom:8px}
+.srcrow .nm{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srcrow .ct{font-size:12px;color:var(--txt-mute)}
+.warnbar{background:rgba(255,171,46,.12);border:1px solid rgba(255,171,46,.4);border-radius:11px;
+  padding:12px 14px;font-size:13.5px;color:#ffd9a0;margin-bottom:16px}
+.apibar{background:#0a1120;border:1px solid var(--line);border-radius:11px;padding:13px;
+  font-family:Consolas,monospace;font-size:12px;color:#9fb6e6;white-space:pre-wrap;line-height:1.7}
+
+/* SECTION: online sources & health */
+.rowline{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+.lab.inline{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--txt-mute);margin:0}
+.field.slim{width:auto;padding:7px 10px;font-size:12.5px}
+.pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11.5px;
+  border:1px solid var(--line);background:var(--panel2);color:var(--txt-dim)}
+.pill.native{border-color:rgba(55,211,154,.5);color:#b6f3d9}
+.pill.cors{border-color:rgba(255,171,46,.5);color:#ffd9a0}
+.olist{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.ocard{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:11px 13px}
+.ocard.checked{border-color:var(--accent2);background:rgba(61,123,255,.08)}
+.ocard .ttl{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.ocard .nm{font-weight:700;font-size:14px}
+.ocard .rg{font-size:11.5px;color:var(--txt-mute);border:1px solid var(--line);border-radius:999px;padding:2px 8px}
+.ocard .ds{font-size:12.5px;color:var(--txt-dim);margin-top:6px;line-height:1.6}
+.ocard .urls{margin-top:8px;font-family:Consolas,monospace;font-size:11px;color:#8ea6d6;
+  display:flex;flex-direction:column;gap:3px;word-break:break-all}
+.tag{display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);color:var(--txt-mute)}
+.tag.t-verified{border-color:rgba(55,211,154,.4);color:#9fe8c8}
+.tag.t-mirror{border-color:rgba(61,123,255,.4);color:#a8c6ff}
+.tag.t-guess{border-color:rgba(255,171,46,.45);color:#ffd9a0}
+.tag.t-custom{border-color:rgba(160,120,255,.45);color:#d3c2ff}
+.ocard .acts{display:flex;gap:8px;align-items:center;margin-top:9px;flex-wrap:wrap}
+.ocard .st{font-size:11.5px;color:var(--txt-mute)}
+.prog{margin-top:12px}
+.prog .bar{height:7px;border-radius:999px;background:#0a1120;border:1px solid var(--line);overflow:hidden}
+.prog .fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent2),var(--accent));transition:width .25s}
+.prog .ptxt{font-size:12px;color:var(--txt-mute);margin-top:6px}
+.addbox{margin-top:14px;border:1px dashed #33456f;border-radius:12px;padding:12px 13px}
+.addbox .rowline{margin-top:8px}
+.addbox .field{flex:1;min-width:150px}
+.filterline{display:flex;align-items:center;gap:12px;margin-top:9px;flex-wrap:wrap;flex:0 0 auto}
+.healthsum{margin-left:auto;font-size:12px;color:var(--txt-dim)}
+.hchip{display:inline-block;font-size:10px;line-height:1;padding:3px 6px;border-radius:6px;border:1px solid var(--line);color:var(--txt-dim)}
+.hchip.ok{border-color:rgba(55,211,154,.45);color:#9fe8c8;background:rgba(55,211,154,.10)}
+.hchip.fail{border-color:rgba(255,171,46,.45);color:#ffd9a0;background:rgba(255,171,46,.10)}
+.hchip.dead{border-color:rgba(255,122,107,.5);color:#ffc7bf;background:rgba(255,122,107,.12)}
+.hchip.unknown{opacity:.7}
+.hchip.manual{border-color:rgba(61,123,255,.45);color:#a8c6ff}
+.ch.isdead .name,.ch.isdead .no{opacity:.42;text-decoration:line-through}
+.ch.isdead{border-color:rgba(255,122,107,.32)}
+.srcrow .tags{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.sheet.narrow{width:min(660px,100%)}
+
+/* SECTION: focus ring (遥控器焦点) */
+.focusable{outline:none}
+.focusable.focused{
+  box-shadow:0 0 0 2px var(--accent),0 0 0 6px rgba(255,171,46,.22);
+  border-radius:10px;position:relative;z-index:5;
+}
+.ch.focusable.focused{background:var(--panel2)}
+
+/* SECTION: toast */
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:90;
+  display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.toast{
+  background:rgba(20,29,51,.96);border:1px solid var(--line);color:var(--txt);
+  padding:10px 18px;border-radius:10px;font-size:14px;box-shadow:var(--shadow);
+  animation:tin .25s ease;max-width:80vw;
+}
+.toast.err{border-color:rgba(255,122,107,.6);color:#ffc7bf}
+.toast.ok{border-color:rgba(55,211,154,.5);color:#b6f3d9}
+@keyframes tin{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+
+/* SECTION: responsive（电视版为主，自适应平板 / 手机横竖屏） */
+/* 默认即为左右分栏的电视主布局；仅在「窄竖屏手机」上改为上下堆叠 */
+/* 控制栏功能分组：组内不拆散，换行只发生在组间 */
+.cgroup{display:inline-flex;align-items:center;gap:8px;flex:0 0 auto}
+/* 健康汇总不换行 */
+.healthsum{font-size:11.5px;color:var(--txt-mute);white-space:nowrap}
+
+/* ---- TV/小视口自适应：盒子 WebView 视口约 960~1080px 宽、540~606px 高 ---- */
+@media (max-width:1100px){
+  .topbar{gap:9px;padding:8px 14px}
+  .brand{gap:8px}
+  .brand .mark{width:28px;height:28px;font-size:13px;border-radius:8px}
+  .brand > div:last-child{font-size:15px;white-space:nowrap}
+  .brand small{display:none}
+  .badge{font-size:11.5px;padding:3px 8px}
+  .btn{padding:6px 12px;font-size:14px}
+  #btnTv{padding:5px 10px;font-size:13px}
+}
+@media (max-height:700px){
+  .topbar{padding:6px 14px;gap:8px}
+  .controls{padding:7px 14px;gap:6px 8px}
+  .ico{width:33px;height:33px;font-size:13px;border-radius:8px}
+  .ico.big{width:40px;height:40px;font-size:15px}
+  .vol{width:88px}
+  .seek{width:118px}
+  .seeklbl{min-width:66px;font-size:11px}
+  .btn.sm{padding:4px 9px;font-size:12.5px;border-radius:7px}
+  .search input{padding:6px 0;font-size:14px}
+  .chip{font-size:11.5px;padding:4px 9px}
+  .groups{max-height:24vh;gap:5px;margin-top:7px}
+  /* 矮视口：面板头再压缩（诊断汇总隐藏、筛选行紧凑），把高度还给频道列表 */
+  .panel-head{padding:8px 10px 6px}
+  .filterline{margin-top:6px;gap:6px}
+  .healthsum{display:none}
+  .list{padding:5px 8px 14px}
+  /* 矮视口（盒子原生分辨率）下 TV 大字号整体降一档，换取列表可见行数 */
+  body.tv{--fs-base:15.5px;--row-h:50px}
+  body.tv .chip{font-size:11px;padding:3px 8px}
+  body.tv .groups{margin-top:6px;gap:5px}
+  body.tv .search input{padding:5px 0;font-size:13.5px}
+  .osd .t{font-size:15px}
+  .osd{padding:10px 14px;gap:9px}
+}
+
+@media (max-width:1024px){
+  body.tv .panel{flex-basis:330px;min-width:280px}
+}
+@media (max-width:760px){
+  body.tv{--fs-base:17px;--row-h:56px}
+  body.tv .panel{flex-basis:280px;min-width:230px}
+}
+/* 手机竖屏：上下堆叠，但保留电视版大字号与大触控区 */
+@media (max-width:640px) and (orientation:portrait){
+  .stage{flex-direction:column}
+  .panel{flex:0 0 auto;max-height:42%;border-right:0;border-bottom:1px solid var(--line)}
+  .screen{min-height:200px}
+  .kbd{display:none}
+  .grid2{grid-template-columns:1fr}
+}
+/* 极小横屏手机：保持左右分栏，仅收窄侧栏、略缩字号 */
+@media (max-width:600px) and (orientation:landscape){
+  body.tv .panel{flex-basis:220px;min-width:190px}
+  body.tv{--fs-base:15px;--row-h:48px}
+  .kbd{display:none}
+  .topbar{flex-wrap:wrap;gap:8px;padding:8px 12px}
+  #platBadge,#engineBadge{display:none} /* 窄屏隐藏诊断徽章，保证顶栏一行放下 */
+  #btnTv{padding:5px 10px;font-size:12.5px}
+}
+/* 小屏顶部栏允许换行，避免按钮/徽标被挤出 */
+@media (max-width:640px){
+  .topbar{flex-wrap:wrap;gap:8px;padding:9px 12px}
+  #platBadge,#engineBadge{display:none}
+  #btnTv{padding:5px 10px;font-size:12.5px}
+}
+</style>
+</head>
+<body class="tv">
+<div id="app">
+  <!-- SECTION: topbar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="mark">TV</div>
+      <div>电视直播播放器<small>IMPORT-ONLY PLAYER</small></div>
+    </div>
+    <span class="badge" id="platBadge">检测运行平台…</span>
+    <span class="badge" id="engineBadge">播放引擎 —</span>
+    <div class="spacer"></div>
+    <span class="badge" id="countBadge">0 个频道</span>
+    <button class="btn focusable" id="btnImport" data-primary-action="import">导入频道源</button>
+    <button class="btn ghost focusable" id="btnTv">电视模式</button>
+  </header>
+
+  <div class="stage">
+    <!-- SECTION: channel list -->
+    <aside class="panel">
+      <div class="panel-head">
+        <div class="search">
+          <span style="color:var(--txt-mute)">🔍</span>
+          <input class="focusable" id="searchBox" placeholder="搜索频道名称 / 编号" autocomplete="off">
+        </div>
+        <div class="groups" id="groups"></div>
+        <div class="filterline">
+          <label class="lab inline"><input type="checkbox" id="hideDead"> 隐藏明确失效</label>
+          <select class="field slim focusable" id="healthFilter">
+            <option value="all">全部状态</option>
+            <option value="ok">仅检测通过</option>
+            <option value="fail">仅异常/超时</option>
+            <option value="dead">仅明确失效</option>
+            <option value="unknown">仅未检测</option>
+          </select>
+          <span class="healthsum" id="healthSum"></span>
+        </div>
+      </div>
+      <div class="list" id="list"></div>
+    </aside>
+
+    <!-- SECTION: video view -->
+    <section class="view">
+      <div class="screen" id="screen">
+        <div class="native-host" id="nativeHost"></div>
+        <video id="video" playsinline></video>
+
+        <div class="overlay" id="ovIdle">
+          <div class="box">
+            <h3>欢迎使用电视直播播放器</h3>
+            <p>本播放器为<b>纯导入式</b>：不内置任何真实卫视频道源，需要你自行导入频道的播放地址清单。</p>
+            <p style="color:var(--txt-mute);font-size:13px">当前已挂载一组<b>公开 HLS 测试流</b>作为示例，可直接点右侧列表试机，验证解码与播放链路是否跑通。</p>
+            <div class="row">
+              <button class="btn primary focusable" id="btnImport2" data-primary-action="import">导入我的频道源</button>
+              <button class="btn focusable" id="btnDemo">播放示例测试流</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="overlay hidden" id="ovLoading">
+          <div class="box"><div class="spinner"></div><h3 id="loadName">正在接入…</h3><p id="loadStep">解析播放列表</p></div>
+        </div>
+
+        <div class="overlay hidden" id="ovError">
+          <div class="box">
+            <h3>该频道无法播放</h3>
+            <p id="errDetail">地址无响应</p>
+            <p style="color:var(--txt-mute);font-size:12.5px">示例测试流若因网络不可达失败属正常现象，请改用自己导入的频道源。</p>
+            <div class="row">
+              <button class="btn focusable" id="btnRetry">重试</button>
+              <button class="btn focusable" id="btnNextErr">下一个频道</button>
+              <button class="btn ghost focusable" id="btnCloseErr">关闭</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="osd hidden" id="osd">
+          <span class="t" id="osdName">—</span>
+          <span class="g" id="osdGroup">—</span>
+          <span class="spacer"></span>
+          <span class="st" id="osdState">—</span>
+        </div>
+
+        <!-- 实时字幕层：画面底部正中，pointer-events:none 不挡双击全屏/单击暂停 -->
+        <div class="subtitle hidden" id="subBox" aria-live="polite">
+          <div id="subLinePrev" class="hidden"></div>
+          <div id="subLineMain" class="hidden"></div>
+          <div id="subLineOrig" class="hidden"></div>
+        </div>
+        <div class="substate hidden" id="subState"></div>
+        <!-- 全屏常驻字幕入口（控制栏全屏时隐藏，靠这个浮标进出） -->
+        <button class="fsbtn" id="fsSubBtn" title="AI 实时字幕开关">💬 AI字幕</button>
+      </div>
+
+      <!-- SECTION: controls（按功能分三组：播放/时移/设置，换行只发生在组间） -->
+      <div class="controls">
+        <span class="cgroup">
+          <button class="ico big focusable" id="btnPlay" title="播放/暂停">▶</button>
+          <button class="ico focusable" id="btnPrev" title="上一个频道">⏮</button>
+          <button class="ico focusable" id="btnNext" title="下一个频道">⏭</button>
+          <button class="ico focusable" id="btnMute" title="静音">🔊</button>
+          <input class="vol focusable" id="vol" type="range" min="0" max="100" value="80">
+        </span>
+        <span class="cgroup">
+          <button class="btn sm focusable" id="btnBack15" title="回退 15 秒（时移）">−15s</button>
+          <button class="btn sm focusable" id="btnBack30" title="回退 30 秒（时移）">−30s</button>
+          <button class="btn sm focusable" id="btnBack60" title="回退 60 秒（时移）">−60s</button>
+          <button class="btn sm focusable" id="btnFwd30" title="快进 30 秒（点播可用；直播即跳回直播）">+30s</button>
+          <button class="btn sm focusable" id="btnLive" title="回到直播边缘" style="display:none">● 回直播</button>
+          <span class="seekbox" id="seekBox" style="display:none">
+            <input class="seek" id="seekBar" type="range" min="0" max="1000" value="1000" title="拖动快进快退">
+            <span class="seeklbl" id="seekLbl"></span>
+          </span>
+        </span>
+        <span class="cgroup">
+          <button class="btn sm focusable" id="btnSub" title="点击开启 AI 实时字幕（自动识别语种 + 翻译）">💬 AI字幕</button>
+          <button class="btn sm focusable" id="btnSubCfg" title="字幕设置">⚙</button>
+          <button class="btn sm focusable" id="btnRatio">画面：适应</button>
+          <button class="btn sm focusable" id="btnEngine">切换引擎</button>
+          <button class="btn sm focusable" id="btnExtPlayer" style="display:none">外部播放器</button>
+          <span class="extbox" id="extBox" style="display:none">
+            <input class="field slim focusable" id="extPath" placeholder="外部播放器路径，留空自动探测 VLC/MPV/PotPlayer" style="width:240px">
+            <button class="btn sm focusable" id="btnExtSave">保存</button>
+          </span>
+          <button class="btn sm focusable" id="btnRebuild">重建当前源</button>
+        </span>
+        <span class="kbd"><b>↑↓</b>换台 <b>←</b>快退15s <b>→</b>控制栏 <b>OK</b>播放 <b>[ ]</b>快退/快进 <b>L</b>回直播 <b>0-9</b>数字选台 <b>菜单</b>导入 <b>返回</b>关闭</span>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- SECTION: AI 字幕设置 -->
+<div class="mask hidden" id="subModal">
+  <div class="sheet" style="width:min(760px,100%)">
+    <div class="sheet-head">
+      <h3>AI 实时字幕设置</h3><div class="spacer"></div>
+      <button class="btn sm ghost focusable" id="btnSubClose">关闭</button>
+    </div>
+    <div class="sheet-body">
+      <div class="warnbar hidden" id="subWarn"></div>
+
+      <label class="lab">使用预设</label>
+      <select class="field focusable" id="subPreset"></select>
+
+      <div class="subgrid">
+        <div>
+          <label class="lab">识别接口地址（语音转文字，必填）</label>
+          <input class="field focusable" id="subBase" placeholder="http://127.0.0.1:8000/v1">
+        </div>
+        <div>
+          <label class="lab">翻译接口地址（留空 = 与识别同址）</label>
+          <input class="field focusable" id="subMtBase" placeholder="http://127.0.0.1:11434/v1">
+        </div>
+      </div>
+
+      <label class="lab">API Key（本地服务留空；云端必填）</label>
+      <input class="field focusable" id="subKey" placeholder="sk-..." type="password">
+
+      <div class="subgrid">
+        <div>
+          <label class="lab">识别模型</label>
+          <input class="field focusable" id="subAsrModel" placeholder="faster-whisper-small">
+        </div>
+        <div>
+          <label class="lab">翻译模型</label>
+          <input class="field focusable" id="subMtModel" placeholder="qwen3.5:2b">
+        </div>
+      </div>
+
+      <div class="subgrid">
+        <div>
+          <label class="lab">识别路径</label>
+          <input class="field focusable" id="subAsrPath" value="/audio/transcriptions">
+        </div>
+        <div>
+          <label class="lab">翻译路径</label>
+          <input class="field focusable" id="subMtPath" value="/chat/completions">
+        </div>
+      </div>
+
+      <div class="subgrid">
+        <div>
+          <label class="lab">视频语种</label>
+          <select class="field focusable" id="subSrc"></select>
+        </div>
+        <div>
+          <label class="lab">翻译成</label>
+          <select class="field focusable" id="subTarget"></select>
+        </div>
+      </div>
+
+      <div class="subgrid">
+        <div>
+          <label class="lab">每段时长（越长越省算力，但字幕更滞后）</label>
+          <select class="field focusable" id="subChunk">
+            <option value="2">2 秒</option>
+            <option value="3">3 秒（推荐）</option>
+            <option value="4">4 秒</option>
+            <option value="5">5 秒</option>
+            <option value="6">6 秒</option>
+          </select>
+        </div>
+        <div>
+          <label class="lab">字幕字号 <span id="subFontVal">60 px</span></label>
+          <input class="vol focusable" id="subFont" type="range" min="28" max="110" step="2" value="60" style="width:100%">
+        </div>
+      </div>
+
+      <label class="lab" style="display:flex;align-items:center;gap:8px;margin-top:10px">
+        <input type="checkbox" id="subShowOrig" checked> 同时显示原文字幕（便于核对翻译）
+      </label>
+
+      <p class="hint">
+        本机模式需要两个服务：识别用 faster-whisper（默认 :8000，见「本地AI字幕」文件夹的一键脚本），
+        翻译用 Ollama（默认 :11434）。Ollama 只做对话、不能做语音识别。
+      </p>
+
+      <div class="row" style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
+        <button class="btn focusable" id="btnSubDetect">检测可用模型</button>
+        <button class="btn focusable" id="btnSubTest">测试接口</button>
+        <div class="spacer"></div>
+        <button class="btn primary focusable" id="btnSubSave">保存并应用</button>
+      </div>
+      <div class="subout hidden" id="subDetectOut"></div>
+      <div class="subout hidden" id="subTestOut"></div>
+    </div>
+  </div>
+</div>
+
+<!-- SECTION: import modal -->
+<div class="mask hidden" id="importModal">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h3>导入频道源</h3><div class="spacer"></div>
+      <button class="btn sm ghost focusable" id="btnCloseImport">关闭</button>
+    </div>
+    <div class="sheet-body">
+      <div class="warnbar">
+        合法提示：本软件不自带任何视频内容，只做「清单地址」的解析与播放。你可导入自有授权的源（本地 TS/IP 解密卡、运营商 IPTV 组播、你有权分发的 HLS/RTSP 地址），也可在「在线源（开源）」页签勾选拉取社区公开的直播清单。<b>拉取到的清单是否获得电视台授权由原项目与使用者负责</b>，请勿用于传播或牟利。
+      </div>
+
+      <div class="tabs">
+        <button class="tab on focusable" data-tab="paste">粘贴清单</button>
+        <button class="tab focusable" data-tab="file">选择文件</button>
+        <button class="tab focusable" data-tab="url">从 URL 拉取</button>
+        <button class="tab focusable" data-tab="online">在线源（开源）</button>
+        <button class="tab focusable" data-tab="one">单条添加</button>
+        <button class="tab focusable" data-tab="src">已导入源</button>
+        <button class="tab focusable" data-tab="api">接口预留</button>
+      </div>
+
+      <div data-pane="paste">
+        <textarea class="code focusable" id="pasteArea" placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-id=&quot;cctv1&quot; group-title=&quot;央视&quot;,CCTV-1 综合&#10;http://你的地址/cctv1.m3u8"></textarea>
+        <p class="hint">自动识别三种格式：<code>M3U / M3U8</code>（含 #EXTINF 扩展属性）、<code>txt</code>（<code>频道名,地址</code> 每行一条）、<code>JSON</code>（<code>[{name,url,group}]</code>）。</p>
+        <div class="row" style="display:flex;gap:10px;margin-top:12px">
+          <label class="lab" style="margin:0;display:flex;align-items:center;gap:7px">
+            <input type="checkbox" id="pasteReplace" checked> 替换现有频道
+          </label>
+          <div class="spacer"></div>
+          <button class="btn primary focusable" id="btnParsePaste" data-primary-action="parse">解析并导入</button>
+        </div>
+      </div>
+
+      <div data-pane="file" class="hidden">
+        <div class="drop focusable" id="dropZone">
+          <div style="font-size:30px">📄</div>
+          <p style="margin-top:8px">把 <b>.m3u / .m3u8 / .txt / .json</b> 文件拖到这里，或点击选择文件</p>
+          <p class="hint" id="fileName">尚未选择文件</p>
+          <input type="file" id="fileInput" accept=".m3u,.m3u8,.txt,.json" class="hidden">
+        </div>
+        <div style="display:flex;gap:10px;margin-top:12px;align-items:center">
+          <label class="lab" style="margin:0;display:flex;align-items:center;gap:7px">
+            <input type="checkbox" id="fileReplace" checked> 替换现有频道
+          </label>
+          <div class="spacer"></div>
+          <button class="btn sm focusable" id="btnHostFile">用系统对话框选择…</button>
+          <button class="btn primary focusable" id="btnParseFile">解析所选文件</button>
+        </div>
+        <p class="hint">「用系统对话框选择」由 exe 宿主提供（可直接读任意本地路径，自动识别 UTF-8 / GBK）；安卓端请用上面的文件选择器，或从文件管理器长按清单选「用电视直播播放器打开」直接导入。</p>
+      </div>
+
+      <div data-pane="url" class="hidden">
+        <label class="lab">清单地址（订阅源）</label>
+        <input class="field focusable" id="urlInput" placeholder="http://内网地址/playlist.m3u 或 https://…">
+        <p class="hint">受浏览器同源策略限制，公网 URL 拉取可能在纯网页模式下失败；Windows / 安卓宿主内会改走原生网络通道，不受此限。</p>
+        <div style="display:flex;gap:10px;margin-top:12px;align-items:center">
+          <label class="lab" style="margin:0;display:flex;align-items:center;gap:7px">
+            <input type="checkbox" id="urlReplace" checked> 替换现有频道
+          </label>
+          <div class="spacer"></div>
+          <button class="btn primary focusable" id="btnFetchUrl">拉取并解析</button>
+        </div>
+      </div>
+
+      <div data-pane="online" class="hidden">
+        <div class="warnbar" style="background:rgba(61,123,255,.10);border-color:rgba(61,123,255,.38);color:#cfe0ff">
+          这些地址由社区公开维护，<b>本软件不存储、不转发任何视频内容</b>。清单里的频道是否获得授权由各原项目自行负责，公开转播央视/卫视的流在国内多属灰色地带：个人自用与对外传播、盈利分发的法律性质不同，请勿用于分发或牟利。地址会随时间失效，所以每条都可自行替换，并支持检测标记与清理。
+        </div>
+        <div class="rowline">
+          <span class="lab inline">网络通道：</span><span class="pill" id="onNet">检测中…</span>
+          <span class="lab inline" style="margin-left:14px">检测并发：</span>
+          <select class="field slim focusable" id="onConc">
+            <option value="2">2 路（保守）</option>
+            <option value="4" selected>4 路（推荐）</option>
+            <option value="6">6 路（较快）</option>
+          </select>
+          <div class="spacer"></div>
+          <button class="btn sm ghost focusable" id="btnOnSelectAll">全选</button>
+          <button class="btn sm ghost focusable" id="btnOnSelectNone">全不选</button>
+        </div>
+        <div id="onlineList" class="olist"></div>
+
+        <div class="rowline" style="margin-top:12px">
+          <label class="lab inline" style="margin:0">
+            <input type="checkbox" id="onReplace"> 用拉取结果替换现有全部频道
+          </label>
+          <label class="lab inline" style="margin-left:16px">
+            <input type="checkbox" id="onMerge" checked> 多源合并并去重（同名同地址只保留一条）
+          </label>
+          <div class="spacer"></div>
+          <button class="btn sm focusable" id="btnOnCheckAll">检测勾选源可达性</button>
+          <button class="btn primary focusable" id="btnOnFetch">一键拉取勾选源</button>
+        </div>
+        <div class="prog hidden" id="onProg">
+          <div class="bar"><div class="fill" id="onFill"></div></div>
+          <div class="ptxt" id="onProgTxt">准备中…</div>
+        </div>
+        <div class="apibar hidden" id="onLog"></div>
+
+        <div class="addbox">
+          <div class="lab" style="margin-top:0">添加你自己的在线源（镜像站、NAS 上的 iptv-api、内网转流服务等）</div>
+          <div class="rowline">
+            <input class="field focusable" id="cusName" placeholder="源名称，如 自建iptv-api">
+            <input class="field focusable" id="cusUrl" placeholder="http(s)://…/playlist.m3u">
+            <button class="btn sm focusable" id="btnCusAdd">添加</button>
+          </div>
+        </div>
+
+        <p class="hint">说明：勾选多个源会合并成一个频道源；<b>手动重拉</b>在「已导入源」里对每个源单独执行，只替换该源、不影响其它源。若拉取全部失败，多半是本机访问不了对应域名，请改用「修改地址」填入镜像或你自建服务地址。</p>
+      </div>
+
+      <div data-pane="one" class="hidden">
+        <div class="grid2">
+          <div><label class="lab">频道名称 *</label><input class="field focusable" id="oneName" placeholder=" CCTV-1 综合"></div>
+          <div><label class="lab">分组</label><input class="field focusable" id="oneGroup" placeholder="央视"></div>
+        </div>
+        <label class="lab">播放地址 *</label>
+        <input class="field focusable" id="oneUrl" placeholder="http://… .m3u8 / .ts / rtsp://…">
+        <div class="grid2">
+          <div><label class="lab">台标（可选，图片 URL）</label><input class="field focusable" id="oneLogo"></div>
+          <div><label class="lab">编号（可选，数字选台用）</label><input class="field focusable" id="oneNum" type="number" min="0"></div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:14px">
+          <button class="btn primary focusable" id="btnAddOne">添加频道</button>
+          <button class="btn focusable" id="btnAddSrcOnly">仅新建一个空源</button>
+        </div>
+      </div>
+
+      <div data-pane="src" class="hidden">
+        <p class="hint" style="margin-top:0;margin-bottom:10px">每次导入会生成一个「频道源」，可分别启用/停用、删除、<b>手动重拉</b>或检测健康。<b>重拉只覆盖它自己来源的频道</b>，其它源不受影响。</p>
+        <div class="warnbar hidden" id="srcCorsHint" style="background:rgba(255,122,107,.10);border-color:rgba(255,122,107,.36);color:#ffc7bf">
+          当前为纯浏览器/网页模式：跨域限制会让「检测」大面积返回不可达，这类结果一律标为<b>无法判定</b>，不会计入可清理的失效项。请在 Windows exe 内运行后再做全量检测与清理。
+        </div>
+        <div id="srcList"></div>
+        <div class="rowline" style="margin-top:12px">
+          <button class="btn focusable" id="btnExport">导出当前频道为 M3U</button>
+          <button class="btn ghost focusable" id="btnResetDemo">恢复自检测试流</button>
+          <button class="btn ghost focusable" id="btnClearAll">清空全部频道</button>
+        </div>
+        <div class="rowline" style="margin-top:10px">
+          <button class="btn sm ghost focusable" id="btnCheckAllSrc">检测全部源（逐条可达性）</button>
+          <button class="btn sm ghost focusable" id="btnCleanDead">清理标记为失效的频道</button>
+          <button class="btn sm ghost focusable" id="btnClearMarks">清除全部标记</button>
+        </div>
+        <p class="hint">「逐条可达性」会对每个频道做 HEAD/首块探测，几千频道耗时较长且会占用网络，建议先用分组筛出要看的台再检测。只有<b>明确失效</b>（404、域名解析失败、返回非播放列表）的频道会被清理，超时与跨域不计入。</p>
+      </div>
+
+      <div data-pane="api" class="hidden">
+        <p class="hint" style="margin-top:0">以下为预留给卫星/IPTV 接入的适配接口。实现对应函数后，导入时填写 <code>dvb://</code> 或 <code>iptv://</code> 前缀地址即可自动路由到原生通道。</p>
+        <div class="apibar" id="apiDoc"></div>
+        <div style="display:flex;gap:10px;margin-top:12px">
+          <button class="btn focusable" id="btnProbe">重新探测宿主能力</button>
+          <button class="btn ghost focusable" id="btnSelfTest">播放链路自检</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SECTION: online source editor -->
+<div class="mask hidden" id="editModal">
+  <div class="sheet narrow">
+    <div class="sheet-head">
+      <h3 id="editTitle">修改地址</h3><div class="spacer"></div>
+      <button class="btn sm ghost focusable" id="btnEditClose">关闭</button>
+    </div>
+    <div class="sheet-body">
+      <p class="hint" id="editDesc" style="margin-top:0"></p>
+      <label class="lab">当前登记的候选地址（按顺序尝试）</label>
+      <div class="apibar" id="editCandidates"></div>
+      <label class="lab">改用你自己的地址（留空 = 恢复使用上面官方候选）</label>
+      <input class="field focusable" id="editUrl" placeholder="https://你的镜像或自建服务/playlist.m3u">
+      <label class="lab">备注（可选，显示在列表里）</label>
+      <input class="field focusable" id="editNote" placeholder="例如：家宽 IPv6 镜像 / 自建 iptv-api 地址">
+      <div class="rowline" style="margin-top:14px">
+        <button class="btn sm ghost focusable" id="btnEditReset">恢复官方候选</button>
+        <div class="spacer"></div>
+        <button class="btn sm focusable" id="btnEditProbe">只测这个地址</button>
+        <button class="btn primary focusable" id="btnEditSave">保存</button>
+      </div>
+      <div class="apibar hidden" id="editProbeResult" style="margin-top:10px"></div>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<!-- 载入顺序：播放库 → 自检测试流 → 解析器 → 在线源登记 → 宿主桥接 → 健康检测 → 播放控制 → 界面 -->
+<script src="assets/hls.min.js"></script>
+<script src="assets/tv-data-sample.js"></script>
+<script src="assets/tv-source-parser.js"></script>
+<script src="assets/tv-online-sources.js"></script>
+<script src="assets/tv-bridge.js"></script>
+<script src="assets/tv-health.js"></script>
+<script src="assets/tv-player.js"></script>
+<script src="assets/tv-ui.js"></script>
+<script src="assets/tv-subtitle.js"></script>
+</body>
+</html>

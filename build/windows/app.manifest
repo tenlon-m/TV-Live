@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.0.0" name="TvPlayerWin.app" />
+
+  <!-- 高 DPI 由项目属性 ApplicationHighDpiMode 配置（清单内声明会被 WinForms 移除） -->
+
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 10 / 11 -->
+      <supportedOS Id="{8e0f8dea-4a9e-4df9-a9b3-484bad0ae6a5}" />
+    </application>
+  </compatibility>
+</assembly>

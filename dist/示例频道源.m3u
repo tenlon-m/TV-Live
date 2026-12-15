@@ -1,0 +1,29 @@
+# 示例频道源（可直接导入体验）
+# 用法：打开电视直播播放器 → 点「导入频道源」→ 选「选择文件」→ 选本文件 → 点「解析所选文件」
+# 也可以直接把本文件内容复制后粘贴到「粘贴清单」里解析。
+#
+# 说明：下面全部是公开的 HLS 测试流，只能验证解码与播放链路是否跑通，
+#       不是真实电视频道。请把你自有授权的央视/卫视地址按同样格式替换进来。
+# 格式：标准 M3U。#EXTINF 行的 group-title= 决定分组，逗号后是频道名，下一行是播放地址。
+#EXTM3U
+
+#EXTINF:-1 tvg-id="cctv1" tvg-name="测试·多码率" group-title="央视",测试·CCTV-1（Apple 多码率自适应）
+https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8
+#EXTINF:-1 tvg-id="cctv2" tvg-name="测试·16x9" group-title="央视",测试·CCTV-2（Apple 16x9）
+https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8
+#EXTINF:-1 tvg-id="cctv13" tvg-name="测试·多音轨" group-title="央视",测试·CCTV-13（多音轨/字幕切换）
+https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8
+
+#EXTINF:-1 tvg-id="wshk" group-title="卫视",测试·湖南卫视（Mux 多码率）
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+#EXTINF:-1 tvg-id="wzjh" group-title="卫视",测试·浙江卫视（Mux 时间戳修正）
+https://test-streams.mux.dev/pts_shift/master.m3u8
+#EXTINF:-1 tvg-id="wjsds" group-title="卫视",测试·江苏卫视（Akamai Sintel）
+https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8
+
+#EXTINF:-1 group-title="接口联调",联调·卫星接收卡（dvb 前缀，需宿主实现 playDvb）
+dvb://card0/transponder=12345?sid=101
+#EXTINF:-1 group-title="接口联调",联调·IPTV 组播（iptv 前缀，需宿主实现 playIptv）
+iptv://rtp@239.3.1.2:8001
+#EXTINF:-1 group-title="接口联调",联调·RTSP 摄像头（需原生 Media3 引擎）
+rtsp://192.168.1.10:554/live/1

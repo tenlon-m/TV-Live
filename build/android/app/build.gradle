@@ -1,0 +1,72 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.local.tvplayer'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.local.tvplayer"
+        minSdk 21
+        targetSdk 34
+        versionCode 12
+        versionName "2.1"
+        // 只保留中文字符串资源，减小体积
+        resourceConfigurations += ['zh', 'en']
+    }
+
+    signingConfigs {
+        // 自签名测试证书（本机生成，仅用于自用安装；上架需换正式证书）
+        selfsign {
+            storeFile file('../keystore/tvplayer.keystore')
+            storePassword 'tvplayer'
+            keyAlias 'tvplayer'
+            keyPassword 'tvplayer'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.selfsign
+            minifyEnabled false
+        }
+        release {
+            signingConfig signingConfigs.selfsign
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    // 网页核心由 build-web-assets 脚本同步进 assets/www，此处不参与资源压缩干扰
+    androidResources {
+        noCompress 'm3u8', 'js', 'html'
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/*.kotlin_module', 'kotlin/**', 'META-INF/DEPENDENCIES']
+        }
+    }
+}
+
+dependencies {
+    // 承载网页核心并与 JS 通信
+    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'androidx.core:core:1.12.0'
+    // 原生播放链路：硬件解码 + HLS（卫星/IPTV 转出的 TS 也能走这条）
+    implementation 'androidx.media3:media3-exoplayer:1.3.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.3.1'
+    implementation 'androidx.media3:media3-exoplayer-rtsp:1.3.1'
+    implementation 'androidx.media3:media3-ui:1.3.1'
+    implementation 'androidx.media3:media3-session:1.3.1'
+}

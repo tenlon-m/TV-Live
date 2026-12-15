@@ -1,0 +1,43 @@
+下载 gradle（腾讯镜像）
+  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
+                                 Dload  Upload   Total   Spent    Left  Speed
+
+  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0
+  1  127M    1 2144k    0     0  9552k      0  0:00:13 --:--:--  0:00:13 9657k
+ 10  127M   10 13.3M    0     0  10.9M      0  0:00:11  0:00:01  0:00:10 10.9M
+ 19  127M   19 24.6M    0     0  11.0M      0  0:00:11  0:00:02  0:00:09 11.0M
+ 27  127M   27 35.8M    0     0  11.1M      0  0:00:11  0:00:03  0:00:08 11.1M
+ 36  127M   36 47.0M    0     0  11.1M      0  0:00:11  0:00:04  0:00:07 11.1M
+ 45  127M   45 58.3M    0     0  11.1M      0  0:00:11  0:00:05  0:00:06 11.2M
+ 54  127M   54 69.6M    0     0  11.1M      0  0:00:11  0:00:06  0:00:05 11.2M
+ 63  127M   63 80.8M    0     0  11.1M      0  0:00:11  0:00:07  0:00:04 11.2M
+ 72  127M   72 92.1M    0     0  11.2M      0  0:00:11  0:00:08  0:00:03 11.2M
+ 80  127M   80  103M    0     0  11.2M      0  0:00:11  0:00:09  0:00:02 11.2M
+ 89  127M   89  114M    0     0  11.2M      0  0:00:11  0:00:10  0:00:01 11.2M
+ 98  127M   98  125M    0     0  11.2M      0  0:00:11  0:00:11 --:--:-- 11.2M
+100  127M  100  127M    0     0  11.2M      0  0:00:11  0:00:11 --:--:-- 11.2M
+  gradle 下载完成 128 MB
+Gradle: True
+--- 接受许可 ---
+---------------------------------------
+Accept? (y/N): All SDK package licenses accepted
+
+--- 安装 SDK 组件 ---
+[=================================      ] 83% Unzipping... platform-tools/NOTICE
+[=================================      ] 84% Unzipping... platform-tools/NOTICE
+[=================================      ] 84% Unzipping... platform-tools/source
+[=================================      ] 84% Unzipping... platform-tools/sqlite
+[=================================      ] 85% Unzipping... platform-tools/sqlite
+[=======================================] 100% Unzipping... platform-tools/sqlit
+
+
+--- 结果 ---
+.temp
+build-tools
+cmdline-tools
+licenses
+platform-tools
+platforms
+platforms: android-34
+build-tools: 34.0.0
+DONE

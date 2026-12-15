@@ -1,0 +1,15 @@
+const http=require('http');const {connect}=require('./ws-lib.cjs');
+const get=p=>new Promise((res,rej)=>http.get({host:'127.0.0.1',port:process.env.CDP_PORT,path:p},r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>res(JSON.parse(d)))}).on('error',rej));
+(async()=>{const l=await get('/json');
+console.log('targets:', l.filter(x=>x.type==='page').map(x=>x.url).join(' | '));
+const pg=l.find(x=>x.type==='page'&&String(x.url).includes('tvplayer'));
+const ws=await connect(pg.webSocketDebuggerUrl);let id=0;const w={};
+ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id&&w[m.id]){w[m.id](m);delete w[m.id]}};
+const send=(m,p)=>new Promise(r=>{const k=++id;w[k]=r;ws.send(JSON.stringify({id:k,method:m,params:p||{}}))});
+const ev=async x=>{const r=await send('Runtime.evaluate',{expression:x,returnByValue:true,awaitPromise:true});if(r.result.exceptionDetails)return 'EXC '+JSON.stringify(r.result.exceptionDetails.exception).slice(0,120);return r.result.result.value};
+console.log('readyState:', await ev('document.readyState'));
+console.log('body 长度:', await ev('document.body?document.body.innerHTML.length:-1'));
+console.log('title:', await ev('document.title'));
+console.log('html 含 hideFail:', await ev("fetch('/tv-live-player.html').then(r=>r.text()).then(t=>t.includes('hideFail'))"));
+console.log('脚本含 hideFail:', await ev("fetch('/assets/tv-ui.js?v=6').then(r=>r.text()).then(t=>t.includes('hideFail'))"));
+process.exit(0)})();

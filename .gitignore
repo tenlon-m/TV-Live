@@ -1,0 +1,37 @@
+# 构建产物（体积大，统一走 GitHub Release 附件分发，不进仓库）
+dist/windows/
+dist/android/
+dist/tv-live-player-single.html
+dist/本地AI字幕/.venv/
+dist/本地AI字幕/*.log
+dist/本地AI字幕/*.err
+build/tv-live-player-single.html
+
+# .NET 编译中间件
+build/windows/bin/
+build/windows/obj/
+[Bb]in/
+[Oo]bj/
+*.pdb
+
+# 安卓构建中间件与本机配置
+build/android/app/build/
+build/android/build/
+build/android/.gradle/
+build/android/apk-check.apk
+build/android/local.properties
+build/android/keystore/
+
+# 本地语音识别服务的虚拟环境与日志
+build/local-ai/.venv/
+build/local-ai/*.log
+build/local-ai/*.err
+build/local-ai/*.bak*
+
+# 通用
+node_modules/
+.vs/
+.idea/
+*.user
+Thumbs.db
+.DS_Store
