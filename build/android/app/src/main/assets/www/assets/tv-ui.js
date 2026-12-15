@@ -23,6 +23,13 @@
   })();
   const $ = id => document.getElementById(id);
 
+  /* 当前程序版本：三端（网页 / Windows exe / 安卓 APK）统一用这一个号，
+     安卓 versionName、Release tag 都跟它对齐，检测更新只比这个字符串。 */
+  const APP_VERSION = '5.12';
+  const REPO = 'tenlon-m/TV-Live';
+  const REL_API = 'https://api.github.com/repos/' + REPO + '/releases/latest';
+  const REL_PAGE = 'https://github.com/' + REPO + '/releases/latest';
+
   /* ---------- 状态 ---------- */
   const state = {
     sources: [],        // [{id,name,addedAt,enabled,origin:{key,url,refetchedAt},channels:[{…,health}]}]
@@ -1104,12 +1111,189 @@
     toast('音量 ' + Math.round(v * 100) + '%');
   }
 
+  /* ---------- 检测更新（GitHub Releases） ---------- */
+  const UPD = { latest: null, asset: null, busy: false };
+
+  function verParts(v) {
+    return String(v == null ? '' : v).replace(/^v/i, '').trim().split(/[.\-_+]/)
+      .map(function (x) { return parseInt(x, 10) || 0; });
+  }
+  function verCmp(a, b) {
+    const A = verParts(a), B = verParts(b), n = Math.max(A.length, B.length);
+    for (let i = 0; i < n; i++) {
+      const x = A[i] || 0, y = B[i] || 0;
+      if (x !== y) return x > y ? 1 : -1;
+    }
+    return 0;
+  }
+  function updPlatform() {
+    let p = 'browser';
+    try { p = (window.TVBridge && TVBridge.platform) ? TVBridge.platform() : 'browser'; } catch (e) { }
+    if (/android/i.test(p)) return 'android';
+    if (/windows/i.test(p)) return 'windows';
+    return 'web';
+  }
+  function updShow() { if ($('updModal')) $('updModal').classList.remove('hidden'); }
+  function updHide() { if ($('updModal')) $('updModal').classList.add('hidden'); }
+  function updTitle(t) { if ($('updTitle')) $('updTitle').textContent = t; }
+  function updMeta(t) {
+    const el = $('updMeta'); if (!el) return;
+    el.textContent = t || ''; el.classList.toggle('hidden', !t);
+  }
+  function updNotes(t) {
+    const el = $('updNotes'); if (!el) return;
+    el.textContent = t || ''; el.classList.toggle('hidden', !t);
+  }
+  function updTip(t, kind) {
+    const el = $('updTip'); if (!el) return;
+    if (!t) { el.classList.add('hidden'); return; }
+    el.textContent = t;
+    el.style.color = kind === 'err' ? '#ffc7bf' : (kind === 'ok' ? '#b6f3d9' : '');
+    el.classList.remove('hidden');
+  }
+  function updBar(pct) {
+    const w = $('updBarWrap'), b = $('updBar');
+    if (!w || !b) return;
+    if (pct == null) { w.classList.add('hidden'); b.style.width = '0'; return; }
+    w.classList.remove('hidden');
+    b.style.width = Math.max(0, Math.min(100, pct)).toFixed(1) + '%';
+  }
+  function updBtn(go, page) {
+    if ($('btnUpdGo')) $('btnUpdGo').classList.toggle('hidden', !go);
+    if ($('btnUpdPage')) $('btnUpdPage').classList.toggle('hidden', !page);
+  }
+
+  /* 拉最新 release：宿主原生通道优先（不受 CORS 限制、可带 UA、走系统网络栈），
+     纯网页/宿主查不到时退回 fetch（GitHub API 带 ACAO:*，浏览器可直连）。 */
+  async function fetchLatest() {
+    let hostErr = null;
+    if (window.TVBridge && TVBridge.isHostPresent && TVBridge.isHostPresent()) {
+      try {
+        const r = await TVBridge.call('checkUpdate', { repo: REPO }, 20000);
+        if (r && r.ok && r.tag) return r;
+        if (r && r.message) hostErr = new Error(r.message);
+      } catch (e) { hostErr = e; }
+    }
+    try {
+      const resp = await fetch(REL_API, { cache: 'no-store', headers: { 'Accept': 'application/vnd.github+json' } });
+      if (!resp.ok) {
+        throw new Error('GitHub 返回 HTTP ' + resp.status + (resp.status === 403 ? '（接口限流，请稍后再试）' : ''));
+      }
+      const j = await resp.json();
+      return {
+        ok: true, tag: j.tag_name, name: j.name, body: j.body, page: j.html_url,
+        assets: (j.assets || []).map(function (a) { return { name: a.name, size: a.size, url: a.browser_download_url }; })
+      };
+    } catch (e) {
+      throw new Error(String((hostErr && hostErr.message) || '') || String(e && e.message || e) || '网络不可用');
+    }
+  }
+
+  async function checkUpdate() {
+    if (UPD.busy) return;
+    UPD.busy = true;
+    UPD.asset = null;
+    updShow();
+    updTitle('检查更新');
+    updMeta('正在查询 GitHub 上的最新版本…');
+    updNotes('');
+    updTip('');
+    updBar(null);
+    updBtn(false, false);
+    const plat = updPlatform();
+    try {
+      const rel = await fetchLatest();
+      UPD.latest = rel;
+      const newer = verCmp(rel.tag, APP_VERSION) > 0;
+      if (!newer) {
+        updTitle('已是最新版本');
+        updMeta('当前版本 v' + APP_VERSION + '，GitHub 最新 ' + (rel.tag || '—') + '。');
+        updBtn(false, true);
+        return;
+      }
+      const want = plat === 'android' ? /\.apk$/i : /\.exe$/i;
+      const asset = (rel.assets || []).find(function (a) { return want.test(a.name); });
+      UPD.asset = asset || null;
+      updTitle('发现新版本 ' + rel.tag);
+      updMeta('当前 v' + APP_VERSION + ' → 最新 ' + rel.tag +
+        '（' + (plat === 'android' ? '安卓' : plat === 'windows' ? 'Windows' : '网页') + '）');
+      updNotes(String(rel.body || '').replace(/\r/g, '').trim() || '（该版本没有填写更新说明）');
+      if (asset) {
+        const mb = asset.size ? (asset.size / 1048576).toFixed(1) + ' MB' : '';
+        updTip('安装包：' + asset.name + (mb ? '（' + mb + '）' : ''), 'ok');
+        updBtn(true, true);
+      } else {
+        updTip('该版本没有提供当前平台的安装包，请到发布页手动下载。', 'err');
+        updBtn(false, true);
+      }
+    } catch (e) {
+      updTitle('检查更新失败');
+      updMeta(String(e && e.message || e));
+      updTip('也可以直接打开发布页手动下载。', 'err');
+      updBtn(false, true);
+    } finally {
+      UPD.busy = false;
+    }
+  }
+
+  async function downloadUpdate() {
+    const a = UPD.asset;
+    if (!a) { toast('没有可下载的安装包', 'err'); return; }
+    const plat = updPlatform();
+    if (plat === 'web') { window.open(REL_PAGE, '_blank'); return; }
+    if ($('btnUpdGo')) $('btnUpdGo').disabled = true;
+    updTip(plat === 'windows'
+      ? '正在下载新版本，完成后程序会自动重启并替换…'
+      : '正在下载安装包，完成后会拉起系统安装界面…');
+    updBar(0);
+    try {
+      const r = await TVBridge.call('downloadUpdate', {
+        url: a.url, name: a.name, version: (UPD.latest && UPD.latest.tag) || ''
+      }, 900000);
+      if (r && r.ok) {
+        updBar(100);
+        updTip(r.message || (plat === 'windows' ? '下载完成，正在重启…' : '下载完成，正在打开安装界面…'), 'ok');
+        if (plat === 'windows') updMeta('程序会退出并替换为新版本；若几秒后没有自动打开，手动双击一次即可。');
+      } else {
+        updBar(null);
+        updTip((r && r.message) || '下载失败', 'err');
+      }
+    } catch (e) {
+      updBar(null);
+      updTip('下载失败：' + String(e && e.message || e), 'err');
+    } finally {
+      if ($('btnUpdGo')) $('btnUpdGo').disabled = false;
+    }
+  }
+
+  /* Windows 宿主下载时推百分比：PostWebMessageAsJson {type:'updprog', pct:12.3} */
+  function bindUpdateProgress() {
+    try {
+      if (window.chrome && window.chrome.webview && window.chrome.webview.addEventListener) {
+        window.chrome.webview.addEventListener('message', function (ev) {
+          const d = ev && ev.data;
+          if (!d || typeof d !== 'object' || d.type !== 'updprog') return;
+          if (typeof d.pct === 'number') {
+            updBar(d.pct);
+            updTip('正在下载新版本… ' + d.pct.toFixed(0) + '%');
+          }
+        });
+      }
+    } catch (e) { }
+  }
+
   /* ---------- 绑定 ---------- */
   function bind() {
     $('btnImport').onclick = () => openImport();
     $('btnImport2').onclick = () => openImport();
     if ($('btnIdleClose')) $('btnIdleClose').onclick = dismissIdle;
     $('btnCloseImport').onclick = closeImport;
+    if ($('btnCheckUpd')) $('btnCheckUpd').onclick = function () { checkUpdate(); };
+    if ($('btnUpdClose')) $('btnUpdClose').onclick = updHide;
+    if ($('btnUpdAgain')) $('btnUpdAgain').onclick = function () { checkUpdate(); };
+    if ($('btnUpdGo')) $('btnUpdGo').onclick = downloadUpdate;
+    if ($('btnUpdPage')) $('btnUpdPage').onclick = function () { window.open(REL_PAGE, '_blank'); };
+    if ($('updModal')) $('updModal').onclick = e => { if (e.target === $('updModal')) updHide(); };
     $('importModal').onclick = e => { if (e.target === $('importModal')) closeImport(); };
     $('importModal').querySelectorAll('.tab').forEach(t => t.onclick = () => switchTab(t.dataset.tab));
 
@@ -1558,6 +1742,9 @@
 
   /* ---------- 启动 ---------- */
   function boot() {
+    // 标题后的版本号 + 宿主下载进度通道
+    const verEl = $('appVer'); if (verEl) { verEl.textContent = 'v' + APP_VERSION; verEl.title = '当前程序版本 v' + APP_VERSION; }
+    bindUpdateProgress();
     // 只有本机从未存过频道数据（首次运行）才放示例流；已管理过则尊重用户的选择，包括清空
     if (!load()) seedSample();
     // 已经导入过源（或用户关过一次欢迎页）就别再弹欢迎卡：HTML 里它默认是可见的

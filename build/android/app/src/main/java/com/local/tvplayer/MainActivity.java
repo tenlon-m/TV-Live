@@ -238,6 +238,32 @@ public class MainActivity extends Activity {
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show();
     }
 
+    /* ---------------- 应用内更新：拉起系统安装器 ---------------- */
+
+    /** TvBridge 下载完 apk 后回调到这里：授权未知来源 → FileProvider 转 content:// → 调系统安装界面 */
+    public void installApk(java.io.File apk) {
+        try {
+            if (!apk.exists() || apk.length() < 512 * 1024) {
+                toast("安装包不可用，请重新下载");
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                toast("请先允许本程序「安装未知应用」，返回后再点一次下载");
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                    this, getPackageName() + ".fileprovider", apk);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            toast("打开安装界面失败：" + e.getMessage());
+        }
+    }
+
     /* ---------------- 遥控器 / 键盘 ---------------- */
 
     @Override

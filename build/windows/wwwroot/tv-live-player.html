@@ -242,6 +242,17 @@ body.tv .fsbtn{font-size:17px;padding:11px 19px;top:16px;left:18px}
 .sheet-head{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
 .sheet-head h3{font-size:18px}
 .sheet-body{padding:18px 20px}
+.sheet.narrow{width:min(560px,100%)}
+/* 标题后的版本号小标签 */
+.verchip{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:999px;vertical-align:middle;
+  border:1px solid rgba(255,159,67,.45);background:rgba(255,159,67,.10);color:#ffc98a;
+  font-size:11px;line-height:1.6;letter-spacing:.3px;white-space:nowrap}
+/* 更新弹窗里的版本说明与下载进度 */
+.updnotes{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--panel2);font-size:13px;line-height:1.65;color:var(--txt-dim);
+  max-height:34vh;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.updbar{height:6px;border-radius:999px;background:var(--panel2);overflow:hidden;margin:12px 0 8px}
+.updbar > i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
 .tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
 .tab{padding:8px 15px;border-radius:9px;border:1px solid var(--line);background:var(--panel);
   color:var(--txt-dim);cursor:pointer}
@@ -512,7 +523,7 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
   <header class="topbar">
     <div class="brand">
       <div class="mark">TV</div>
-      <div>电视直播播放器<small>IMPORT-ONLY PLAYER</small></div>
+      <div>电视直播播放器<span class="verchip" id="appVer" title="当前程序版本">v—</span><small>IMPORT-ONLY PLAYER</small></div>
     </div>
     <span class="badge" id="platBadge">检测运行平台…</span>
     <span class="badge" id="engineBadge">播放引擎 —</span>
@@ -743,6 +754,7 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
   <div class="sheet">
     <div class="sheet-head">
       <h3>导入频道源</h3><div class="spacer"></div>
+      <button class="btn sm ghost focusable" id="btnCheckUpd" title="从 GitHub 检查是否有新版本">检测更新</button>
       <button class="btn sm ghost focusable" id="btnCloseImport">关闭</button>
     </div>
     <div class="sheet-body">
@@ -903,6 +915,28 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
   </div>
 </div>
 
+<!-- SECTION: update checker -->
+<div class="mask hidden" id="updModal">
+  <div class="sheet narrow">
+    <div class="sheet-head">
+      <h3 id="updTitle">检查更新</h3><div class="spacer"></div>
+      <button class="btn sm ghost focusable" id="btnUpdClose">关闭</button>
+    </div>
+    <div class="sheet-body">
+      <p class="hint" id="updMeta" style="margin-top:0">正在查询 GitHub 上的最新版本…</p>
+      <div class="updnotes hidden" id="updNotes"></div>
+      <div class="updbar hidden" id="updBarWrap"><i id="updBar"></i></div>
+      <p class="hint hidden" id="updTip"></p>
+      <div class="rowline" style="margin-top:14px">
+        <button class="btn primary focusable hidden" id="btnUpdGo">下载并安装</button>
+        <button class="btn ghost focusable hidden" id="btnUpdPage">打开下载页</button>
+        <div class="spacer"></div>
+        <button class="btn sm ghost focusable" id="btnUpdAgain">重新检测</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- SECTION: online source editor -->
 <div class="mask hidden" id="editModal">
   <div class="sheet narrow">
@@ -932,15 +966,15 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
 <div id="toast"></div>
 
 <!-- 载入顺序：播放库 → 自检测试流 → 解析器 → 在线源登记 → 宿主桥接 → 健康检测 → 播放控制 → 界面 -->
-<!-- ?v=28 是缓存版本号：改了脚本就把这个数字加一，WebView2 就不会再吃旧缓存 -->
-<script src="assets/hls.min.js?v=28"></script>
-<script src="assets/tv-data-sample.js?v=28"></script>
-<script src="assets/tv-source-parser.js?v=28"></script>
-<script src="assets/tv-online-sources.js?v=28"></script>
-<script src="assets/tv-bridge.js?v=28"></script>
-<script src="assets/tv-health.js?v=28"></script>
-<script src="assets/tv-player.js?v=28"></script>
-<script src="assets/tv-ui.js?v=28"></script>
-<script src="assets/tv-subtitle.js?v=28"></script>
+<!-- ?v=29 是缓存版本号：改了脚本就把这个数字加一，WebView2 就不会再吃旧缓存 -->
+<script src="assets/hls.min.js?v=29"></script>
+<script src="assets/tv-data-sample.js?v=29"></script>
+<script src="assets/tv-source-parser.js?v=29"></script>
+<script src="assets/tv-online-sources.js?v=29"></script>
+<script src="assets/tv-bridge.js?v=29"></script>
+<script src="assets/tv-health.js?v=29"></script>
+<script src="assets/tv-player.js?v=29"></script>
+<script src="assets/tv-ui.js?v=29"></script>
+<script src="assets/tv-subtitle.js?v=29"></script>
 </body>
 </html>

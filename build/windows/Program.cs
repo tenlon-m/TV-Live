@@ -42,6 +42,9 @@ namespace TvPlayer
 
     public sealed class MainForm : Form
     {
+        /// 程序版本：与页面里的 APP_VERSION、安卓 versionName、GitHub Release tag 三处保持一致
+        private const string AppVersion = "5.12";
+
         private readonly WebView2 _web = new WebView2();
         private readonly string _wwwRoot;
         private readonly string _entryHtml;
@@ -432,6 +435,9 @@ setTimeout(function(){ if (window.__tvHostReady) window.__tvHostReady(); }, 80);
                     case "subtitleStartAsr": result = StartLocalAsr(); break;
                     // 电视/平板要连这台电脑时，得知道电脑的局域网 IP，别让用户自己去 ipconfig
                     case "subtitleLanIp": result = new { ok = true, ips = LanIps() }; break;
+                    // 版本检测与自更新：页面点「检测更新」「下载并安装」走这里
+                    case "checkUpdate": result = await CheckUpdate(GetStr(payloadJson, "repo")); break;
+                    case "downloadUpdate": result = await DownloadUpdate(GetStr(payloadJson, "url"), GetStr(payloadJson, "name")); break;
                     default: result = new { ok = false, message = "未知宿主调用：" + name }; break;
                 }
             }
@@ -959,6 +965,196 @@ setTimeout(function(){ if (window.__tvHostReady) window.__tvHostReady(); }, 80);
                 catch (OperationCanceledException) { return new { ok = false, message = "请求超时（" + sec + " 秒）" }; }
                 catch (Exception ex) { return new { ok = false, message = "拉取失败：" + ex.Message }; }
             }
+        }
+
+        /* ================= 版本检测与自动更新（GitHub Releases） =================
+         * 页面上的「检测更新」调 checkUpdate 查最新 release；点「下载并安装」调 downloadUpdate：
+         * 下载新 exe 到 %TEMP%\TVLiveUpd，再拉起一个脱离本进程的 PowerShell 等本进程退出后覆盖 exe 并重启。
+         * 全流程不依赖页面 fetch，国内网络下也能走系统栈（含系统代理）。
+         */
+        private const string DefaultRepo = "tenlon-m/TV-Live";
+
+        /// 下载用独立客户端：exe 有 140MB+，默认超时远远不够
+        private static readonly HttpClient RelayHttp = new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = true,
+            UseCookies = false,
+            AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
+        }) { Timeout = TimeSpan.FromMinutes(30) };
+
+        private async Task<object> CheckUpdate(string repo)
+        {
+            if (string.IsNullOrWhiteSpace(repo)) repo = DefaultRepo;
+            string url = "https://api.github.com/repos/" + repo.Trim().Trim('/') + "/releases/latest";
+            using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+            {
+                try
+                {
+                    using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+                    {
+                        // GitHub API 不带 UA 会直接 403
+                        req.Headers.TryAddWithoutValidation("User-Agent", "TvLivePlayer/" + AppVersion);
+                        req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+                        using (var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token))
+                        {
+                            string json = await resp.Content.ReadAsStringAsync();
+                            if (!resp.IsSuccessStatusCode)
+                            {
+                                int code = (int)resp.StatusCode;
+                                string hint = code == 404 ? "（仓库或 release 不存在）"
+                                            : code == 403 ? "（接口限流，请稍后再试）" : "";
+                                return new { ok = false, message = "GitHub 返回 HTTP " + code + hint };
+                            }
+                            using var doc = System.Text.Json.JsonDocument.Parse(json);
+                            var root = doc.RootElement;
+                            string tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() : "";
+                            string rname = root.TryGetProperty("name", out var nn) ? nn.GetString() : "";
+                            string body = root.TryGetProperty("body", out var bb) ? (bb.GetString() ?? "") : "";
+                            string page = root.TryGetProperty("html_url", out var pp) ? pp.GetString() : "";
+                            var assets = new List<object>();
+                            if (root.TryGetProperty("assets", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)
+                            {
+                                foreach (var a in arr.EnumerateArray())
+                                {
+                                    assets.Add(new
+                                    {
+                                        name = a.TryGetProperty("name", out var an) ? an.GetString() : "",
+                                        size = a.TryGetProperty("size", out var asz) ? asz.GetInt64() : 0,
+                                        url = a.TryGetProperty("browser_download_url", out var au) ? au.GetString() : ""
+                                    });
+                                }
+                            }
+                            return new { ok = true, tag = tag, name = rname, body = body, page = page, assets = assets };
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { return new { ok = false, message = "查询超时（20 秒），请检查网络或代理" }; }
+                catch (Exception ex) { return new { ok = false, message = "查询失败：" + ex.Message }; }
+            }
+        }
+
+        private async Task<object> DownloadUpdate(string url, string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                return new { ok = false, message = "下载地址无效（需要 https）" };
+            if (string.IsNullOrWhiteSpace(fileName)) fileName = "TVLivePlayer-update.exe";
+            fileName = Path.GetFileName(fileName);
+            if (!fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                return new { ok = false, message = "Windows 端只接受 .exe 安装包" };
+
+            // 单文件发布时 ProcessPath 就是 exe 本体，用它做替换目标
+            string self = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(self) || !self.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                return new { ok = false, message = "当前不是以 exe 方式运行，无法自动替换，请手动下载" };
+
+            string dir = Path.Combine(Path.GetTempPath(), "TVLiveUpd");
+            Directory.CreateDirectory(dir);
+            string tmp = Path.Combine(dir, fileName);
+            try
+            {
+                using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+                {
+                    req.Headers.TryAddWithoutValidation("User-Agent", "TvLivePlayer/" + AppVersion);
+                    using (var resp = await RelayHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead))
+                    {
+                        if (!resp.IsSuccessStatusCode)
+                            return new { ok = false, message = "下载失败：HTTP " + (int)resp.StatusCode };
+                        long total = resp.Content.Headers.ContentLength ?? -1;
+                        using (var src = await resp.Content.ReadAsStreamAsync())
+                        using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+                        {
+                            byte[] buf = new byte[81920];
+                            long got = 0; int n; int lastPct = -1;
+                            while ((n = await src.ReadAsync(buf, 0, buf.Length)) > 0)
+                            {
+                                await dst.WriteAsync(buf, 0, n);
+                                got += n;
+                                if (total > 0)
+                                {
+                                    int pct = (int)Math.Min(100, got * 100 / total);
+                                    if (pct != lastPct) { lastPct = pct; PushUpdateProgress(pct); }
+                                }
+                            }
+                        }
+                    }
+                }
+                var fi = new FileInfo(tmp);
+                if (!fi.Exists || fi.Length < 1024 * 512)
+                    return new { ok = false, message = "下载的文件不完整（" + (fi.Exists ? fi.Length : 0) + " 字节）" };
+                PushUpdateProgress(100);
+                StartReplaceAndExit(self, tmp);
+                return new
+                {
+                    ok = true,
+                    bytes = fi.Length,
+                    message = "已下载 " + (fi.Length / 1048576.0).ToString("0.0") + " MB，程序即将退出并替换为新版本"
+                };
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                return new { ok = false, message = "下载失败：" + ex.Message };
+            }
+        }
+
+        private void PushUpdateProgress(double pct)
+        {
+            try
+            {
+                var core = _web != null ? _web.CoreWebView2 : null;
+                if (core == null) return;
+                core.PostWebMessageAsJson("{\"type\":\"updprog\",\"pct\":" +
+                    pct.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "}");
+            }
+            catch { }
+        }
+
+        /// 写一个 detached 的 PowerShell：等本进程退出 → 覆盖 exe → 重启 → 清理自己
+        private void StartReplaceAndExit(string self, string tmp)
+        {
+            int pid = Environment.ProcessId;
+            string dir = Path.GetDirectoryName(tmp);
+            string script = Path.Combine(dir, "apply-update.ps1");
+            Func<string, string> Q = s => "'" + (s ?? "").Replace("'", "''") + "'";
+            var sb = new StringBuilder();
+            sb.AppendLine("$ErrorActionPreference='SilentlyContinue'");
+            sb.AppendLine("$p=" + pid);
+            sb.AppendLine("$src=" + Q(tmp));
+            sb.AppendLine("$dst=" + Q(self));
+            sb.AppendLine("try{ Wait-Process -Id $p -Timeout 180 }catch{}");
+            sb.AppendLine("Start-Sleep -Milliseconds 800");
+            sb.AppendLine("$ok=$false");
+            sb.AppendLine("for($i=0;$i -lt 60;$i++){");
+            sb.AppendLine("  try{ Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; $ok=$true; break }catch{ Start-Sleep -Milliseconds 500 }");
+            sb.AppendLine("}");
+            sb.AppendLine("if($ok){ Start-Process -FilePath $dst }");
+            sb.AppendLine("Start-Sleep -Milliseconds 1500");
+            sb.AppendLine("Remove-Item -LiteralPath $src -Force");
+            sb.AppendLine("Remove-Item -LiteralPath $PSCommandPath -Force");
+            // powershell 5.1 读中文路径必须带 BOM
+            File.WriteAllText(script, sb.ToString(), new UTF8Encoding(true));
+
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+                                            @"WindowsPowerShell\v1.0\powershell.exe"),
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                Process.Start(psi);
+            }
+            catch { }
+
+            // 先让结果回推到页面，再退出
+            Task.Run(async () =>
+            {
+                await Task.Delay(1500);
+                try { BeginInvoke(new Action(() => Application.Exit())); }
+                catch { try { Application.Exit(); } catch { } }
+            });
         }
 
         /// 可达性探测：HEAD 优先，服务器禁 HEAD 时退化为「只读响应头 + 少量首块」。

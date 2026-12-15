@@ -10,8 +10,8 @@ android {
         applicationId "com.local.tvplayer"
         minSdk 21
         targetSdk 34
-        versionCode 12
-        versionName "2.1"
+        versionCode 17
+        versionName "5.12"
         // 只保留中文字符串资源，减小体积
         resourceConfigurations += ['zh', 'en']
     }

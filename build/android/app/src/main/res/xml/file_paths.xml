@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用内更新：把下载好的 apk 通过 FileProvider 以 content:// 交给系统安装器
+     路径与 TvBridge.downloadApk 里的落盘位置保持一致（外部私有目录 update/，失败回落到 cache/update） -->
+<paths>
+    <external-files-path name="update_ext" path="update/" />
+    <cache-path name="update_cache" path="update/" />
+</paths>

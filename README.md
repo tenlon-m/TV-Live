@@ -12,19 +12,21 @@
 
 | 文件 | 说明 |
 |---|---|
-| `电视直播播放器.exe` | Windows 10/11 x64，双击即用 |
-| `电视直播播放器-TV.apk` | 安卓（手机 / 电视盒），覆盖安装即可升级，频道数据保留 |
+| `TVLivePlayer-Windows-x64-5.12.exe` | Windows 10/11 x64，双击即用 |
+| `TVLivePlayer-Android-5.12.apk` | 安卓（手机 / 电视盒），覆盖安装即可升级，频道数据保留 |
 | `tv-live-player-single.html` | 单文件网页版，浏览器直接打开 |
+
+> 附件用英文名是因为 GitHub 会把中文文件名规范化，导致直链和程序里的自动更新匹配不上。
 
 ## 版本与更新
 
-程序左下角标题后显示当前版本号。导入频道源弹窗里有「检测更新」按钮，点击后会查询本仓库的最新 Release：
+程序左上角标题后显示当前版本号（如 `v5.12`）。导入频道源弹窗里有「检测更新」按钮，点击后会查询本仓库的最新 Release：
 
 - 有新版本 → 显示版本说明，Windows 端直接下载新 exe 并替换重启；安卓端下载新 APK 并拉起系统安装器
 - 已是最新 → 提示当前版本
 - 无网络 / 查询失败 → 只提示失败原因，不影响播放
 
-版本号规则：`主版本.次版本`（如 `5.11`），对应 Release tag `v5.11`。安卓 `versionCode` 与 `versionName` 同步递增。
+版本号规则：`主版本.次版本`（如 `5.12`），对应 Release tag `v5.12`。安卓 `versionName` 与 Release tag 一致、`versionCode` 单调递增。三处必须同步：`assets/tv-ui.js` 的 `APP_VERSION`、`build/windows/Program.cs` 的 `AppVersion`、`build/android/app/build.gradle` 的 `versionName`。
 
 ## 目录说明
 
@@ -59,6 +61,21 @@ node build\inline-singlefile.cjs build\windows\wwwroot\tv-live-player.html dist\
 ```
 
 安卓签名密钥不进仓库（`build/android/keystore/` 已忽略），自行用 `keytool` 生成并配置 `signingConfigs` 即可。
+
+## 发布新版本（含附件）
+
+exe 约 141 MB，超过 GitHub 单文件 100 MB 限制，所以仓库只放源码 + 文档，二进制走 Release 附件：
+
+```powershell
+# 1) 改三处版本号 + bump HTML 里的 ?v=N，重建 exe / apk / 单文件版
+# 2) 建 Release（tag 形如 v5.12），上传三个附件
+#    - Windows：TVLivePlayer-Windows-x64-5.12.exe
+#    - 安卓：  TVLivePlayer-Android-5.12.apk
+#    - 网页：  tv-live-player-single.html
+build\upload-release.ps1 -ReleaseId <id> -Paths dist\windows\电视直播播放器.exe,dist\android\tvplayer.apk,dist\tv-live-player-single.html
+```
+
+`build\upload-release.ps1` 用 `HttpClient` 流式上传（141 MB 约 1–2 分钟）。**必须用 PowerShell 7（pwsh）执行**，Windows PowerShell 5.1 解析这个 UTF-8 无 BOM 脚本会报 `Unexpected token`。
 
 ## 说明
 

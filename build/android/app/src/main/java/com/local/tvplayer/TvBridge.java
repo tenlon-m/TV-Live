@@ -8,9 +8,12 @@ import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -114,6 +117,18 @@ public class TvBridge {
             case "ping":
                 back(key, "{\"ok\":true,\"platform\":\"android-tv\"}");
                 break;
+            // 版本检测与自更新：查 GitHub 最新 release，下载 apk 后拉起系统安装器
+            case "checkUpdate": {
+                final String repo = arg.optString("repo", "tenlon-m/TV-Live");
+                new Thread(() -> back(key, checkUpdateJson(repo))).start();
+                break;
+            }
+            case "downloadUpdate": {
+                final String dUrl = arg.optString("url", "");
+                final String dName = arg.optString("name", "TVLivePlayer-Android.apk");
+                new Thread(() -> back(key, downloadApk(dUrl, dName))).start();
+                break;
+            }
             default:
                 back(key, "{\"ok\":false,\"message\":\"未知宿主调用：" + esc(name) + "\"}");
         }
@@ -152,6 +167,101 @@ public class TvBridge {
         } catch (Exception e) {
             return "{\"ok\":false,\"message\":\"拉取失败：" + esc(String.valueOf(e.getMessage())) + "\"}";
         } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** 拉取 GitHub 最新 release（子线程调用），返回给前端的结构与 Windows 宿主保持一致 */
+    private String checkUpdateJson(String repo) {
+        HttpURLConnection c = null;
+        try {
+            URL u = new URL("https://api.github.com/repos/" + repo + "/releases/latest");
+            c = (HttpURLConnection) u.openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(20000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", "TvLivePlayer/" + BuildConfig.VERSION_NAME);
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            int code = c.getResponseCode();
+            if (code == 404) return "{\"ok\":false,\"message\":\"仓库或 Release 不存在（HTTP 404）\"}";
+            if (code == 403) return "{\"ok\":false,\"message\":\"触发 GitHub 访问频率限制（HTTP 403），请稍后再试\"}";
+            if (code < 200 || code >= 300) return "{\"ok\":false,\"message\":\"检测失败：HTTP " + code + "\"}";
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            JSONObject src = new JSONObject(new String(bos.toByteArray(), Charset.forName("UTF-8")));
+            JSONObject out = new JSONObject();
+            out.put("ok", true);
+            out.put("tag", src.optString("tag_name", ""));
+            out.put("name", src.optString("name", ""));
+            out.put("body", src.optString("body", ""));
+            out.put("page", src.optString("html_url", ""));
+            JSONArray inArr = src.optJSONArray("assets");
+            JSONArray arr = new JSONArray();
+            if (inArr != null) {
+                for (int i = 0; i < inArr.length(); i++) {
+                    JSONObject a = inArr.optJSONObject(i);
+                    if (a == null) continue;
+                    JSONObject o = new JSONObject();
+                    o.put("name", a.optString("name", ""));
+                    o.put("size", a.optLong("size", 0));
+                    o.put("url", a.optString("browser_download_url", ""));
+                    arr.put(o);
+                }
+            }
+            out.put("assets", arr);
+            return out.toString();
+        } catch (Exception e) {
+            return "{\"ok\":false,\"message\":\"检测失败：" + esc(String.valueOf(e.getMessage())) + "\"}";
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** 下载新版 apk 到应用私有目录，完成后在主线程拉起系统安装器（子线程调用） */
+    private String downloadApk(String url, String name) {
+        if (TextUtils.isEmpty(url) || !url.startsWith("https://")) {
+            return "{\"ok\":false,\"message\":\"下载地址无效\"}";
+        }
+        if (name == null || !name.toLowerCase().endsWith(".apk")) name = "TVLivePlayer-Android.apk";
+        File dir = new File(act.getExternalFilesDir(null), "update");
+        if (!dir.exists() && !dir.mkdirs()) dir = new File(act.getCacheDir(), "update");
+        if (!dir.exists()) dir.mkdirs();
+        File out = new File(dir, name);
+        HttpURLConnection c = null;
+        FileOutputStream fos = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", "TvLivePlayer/" + BuildConfig.VERSION_NAME);
+            int code = c.getResponseCode();
+            if (code < 200 || code >= 300) return "{\"ok\":false,\"message\":\"下载失败：HTTP " + code + "\"}";
+            InputStream in = c.getInputStream();
+            fos = new FileOutputStream(out);
+            byte[] buf = new byte[81920];
+            int n;
+            long got = 0;
+            while ((n = in.read(buf)) > 0) { fos.write(buf, 0, n); got += n; }
+            fos.close();
+            fos = null;
+            in.close();
+            if (got < 512 * 1024) {
+                out.delete();
+                return "{\"ok\":false,\"message\":\"安装包不完整（" + got + " 字节），请重试\"}";
+            }
+            final File apk = out;
+            ui.post(() -> act.installApk(apk));
+            return "{\"ok\":true,\"bytes\":" + got + ",\"path\":" + quote(out.getAbsolutePath())
+                    + ",\"message\":" + quote("安装包已下载，请在系统弹出的安装界面点「安装」") + "}";
+        } catch (Exception e) {
+            return "{\"ok\":false,\"message\":\"下载失败：" + esc(String.valueOf(e.getMessage())) + "\"}";
+        } finally {
+            if (fos != null) { try { fos.close(); } catch (Exception ignore) { } }
             if (c != null) c.disconnect();
         }
     }
