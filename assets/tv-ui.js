@@ -25,7 +25,7 @@
 
   /* 当前程序版本：三端（网页 / Windows exe / 安卓 APK）统一用这一个号，
      安卓 versionName、Release tag 都跟它对齐，检测更新只比这个字符串。 */
-  const APP_VERSION = '5.12';
+  const APP_VERSION = '5.13';
   const REPO = 'tenlon-m/TV-Live';
   const REL_API = 'https://api.github.com/repos/' + REPO + '/releases/latest';
   const REL_PAGE = 'https://github.com/' + REPO + '/releases/latest';
@@ -1236,11 +1236,39 @@
     }
   }
 
+  /* 打开 GitHub 发布页。
+     WebView 里 window.open 会被拦（Windows WebView2 未处理 NewWindowRequested、
+     安卓 WebView 未实现 onCreateWindow），点了就是没反应，所以统一走宿主 openExternal
+     交给系统浏览器；实在打不开才把地址显示出来让用户手动复制，不做页面内跳转
+     （安卓宿主对 http(s) 是站内导航，跳过去会把播放器变成浏览器）。 */
+  function openReleasePage() {
+    const fail = function (why) {
+      if ($('updPageUrl')) {
+        $('updPageUrl').textContent = '手动下载地址：' + REL_PAGE;
+        $('updPageUrl').classList.remove('hidden');
+      }
+      toast('未能自动打开浏览器，地址已显示在弹窗里' + (why ? '（' + why + '）' : ''), 'err');
+    };
+    if (window.TVBridge && TVBridge.isHostPresent && TVBridge.isHostPresent()) {
+      TVBridge.call('openExternal', { url: REL_PAGE }, 8000)
+        .then(function (r) {
+          if (r && r.ok !== false) toast('已在系统浏览器中打开发布页', 'ok');
+          else fail(r && r.message);
+        })
+        .catch(function (e) { fail(String(e && e.message || e).slice(0, 40)); });
+      return;
+    }
+    try {
+      const w = window.open(REL_PAGE, '_blank');
+      if (w) toast('已打开发布页', 'ok'); else fail('浏览器拦截了新窗口');
+    } catch (e) { fail('调用失败'); }
+  }
+
   async function downloadUpdate() {
     const a = UPD.asset;
     if (!a) { toast('没有可下载的安装包', 'err'); return; }
     const plat = updPlatform();
-    if (plat === 'web') { window.open(REL_PAGE, '_blank'); return; }
+    if (plat === 'web') { openReleasePage(); return; }
     if ($('btnUpdGo')) $('btnUpdGo').disabled = true;
     updTip(plat === 'windows'
       ? '正在下载新版本，完成后程序会自动重启并替换…'
@@ -1296,7 +1324,7 @@
     if ($('btnUpdClose')) $('btnUpdClose').onclick = updHide;
     if ($('btnUpdAgain')) $('btnUpdAgain').onclick = function () { checkUpdate(); };
     if ($('btnUpdGo')) $('btnUpdGo').onclick = downloadUpdate;
-    if ($('btnUpdPage')) $('btnUpdPage').onclick = function () { window.open(REL_PAGE, '_blank'); };
+    if ($('btnUpdPage')) $('btnUpdPage').onclick = openReleasePage;
     if ($('updModal')) $('updModal').onclick = e => { if (e.target === $('updModal')) updHide(); };
     $('importModal').onclick = e => { if (e.target === $('importModal')) closeImport(); };
     $('importModal').querySelectorAll('.tab').forEach(t => t.onclick = () => switchTab(t.dataset.tab));

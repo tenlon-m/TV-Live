@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new TvBridge(this, web), "NativeHost");
         nativeLayer = new NativePlayerLayer(this, root);
 
+        warnIfWebViewTooOld();
         goHome();
         applyImmersive();
         handleIntent(getIntent());
@@ -236,6 +237,26 @@ public class MainActivity extends Activity {
 
     private void toast(String msg) {
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /* 页面核心脚本用了 async/await（ES2017）：系统 WebView 低于 Chrome 55 会整段解析失败，
+       表现为打开就白屏。安卓 6.0 出厂自带的是 Chrome 44，必须靠「Android System WebView」
+       或 Chrome 更新（可在应用商店更新）；CSS 的 flex gap 需 84 以上，低版本界面会略挤但不影响播放。
+       这里只做提醒，不做拦截——升级 WebView 后同一安装包即可正常使用。 */
+    private void warnIfWebViewTooOld() {
+        try {
+            String ua = web.getSettings().getUserAgentString();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("Chrome/(\\d+)")
+                    .matcher(ua == null ? "" : ua);
+            if (!m.find()) return;
+            int major = Integer.parseInt(m.group(1));
+            if (major < 55) {
+                android.widget.Toast.makeText(this,
+                        "系统 WebView 过旧（Chrome/" + major + "），界面可能白屏。"
+                                + "请到应用商店更新「Android System WebView」或 Chrome（需 55 以上，推荐 84+）",
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+        } catch (Exception ignore) { }
     }
 
     /* ---------------- 应用内更新：拉起系统安装器 ---------------- */

@@ -17,8 +17,10 @@ window.TVHealth = (function () {
 
   const CORS_RE = /Failed to fetch|NetworkError|CORS|同源|origin|Access-Control/i;
   const TIMEOUT_RE = /超时|timeout|abort/i;
-  const DNS_RE = /域名|getaddrinfo|ENOTFOUND|名称解析|no such host/i;
-  const CERT_RE = /证书|certificate|SSL|TLS|leaf signature/i;
+  /* 安卓(Java)、Windows(.NET)、浏览器三种栈的文案都要覆盖，否则同一类错误在其中一端
+     会被当成“源异常”，用户看到一片红。Java 侧是 CertPathValidator/Trust anchor 这种写法。 */
+  const DNS_RE = /域名|getaddrinfo|ENOTFOUND|名称解析|no such host|unable to resolve|resolve host|unknownhost|no address associated|nodename nor servname|name or service not known|不知道这样的主机|未知的主机|host not found|名称或服务未知/i;
+  const CERT_RE = /证书|certificate|certpath|certpathvalidator|trust anchor|SSL|TLS|leaf signature|self.signed|selfsigned|hostname.*not match|peer not authenticated/i;
 
   /* 判定清单/正文是否像有效播放列表 */
   function looksLikePlaylist(text) {
@@ -31,9 +33,13 @@ window.TVHealth = (function () {
     return /\.(m3u8|ts|mp4|flv|mkv|mpd|mpegts)(\?|#|$)/i.test(first || '');
   }
 
-  /* 把各种错误归一化成状态与原因 */
+  /* 把各种错误归一化成状态与原因。
+   * 入参可能是 Error、也可能是一段 {ok,status,note} 结果对象：
+   * 早期只读 .message，导致 {note:'…'} 落到 String(obj) 变成 "[object Object]"，
+   * 用户看到的异常原因全是一句话看不懂的占位符，这里一并兼容 note。 */
   function classify(errLike) {
-    const raw = errLike && errLike.message ? errLike.message : errLike;
+    const carrier = errLike && (errLike.message || errLike.note);
+    const raw = carrier ? carrier : errLike;
     const m = String(raw || '').toLowerCase();
     if (errLike && typeof errLike.status === 'number' && errLike.status) {
       const s = errLike.status;
@@ -45,6 +51,11 @@ window.TVHealth = (function () {
       return { status: STATUS.FAIL, why: 'HTTP ' + s };
     }
     if (CORS_RE.test(m)) return { status: STATUS.UNKNOWN, why: '跨域受限无法判定，建议在 exe 内检测' };
+    /* 宿主没实现探测通道（例如某端漏了 probePlaylist 分支）：这是软件问题，不是源失效，
+       一律记 unknown，既不显示为异常，也绝不被「清理失效」删掉。 */
+    if (/未知宿主调用|未实现|not implemented|unknown host call/i.test(String(raw || ''))) {
+      return { status: STATUS.UNKNOWN, why: '本平台未接通探测通道，已跳过（不参与清理）' };
+    }
     if (/不是有效播放列表|非播放列表/.test(String(raw || ''))) return { status: STATUS.DEAD, why: '返回内容不是播放列表' };
     if (DNS_RE.test(m)) return { status: STATUS.DEAD, why: '域名解析失败，源已下线' };
     if (CERT_RE.test(m)) return { status: STATUS.UNKNOWN, why: 'HTTPS 证书握手失败（本机网络策略，未必是源失效）' };

@@ -1,6 +1,8 @@
 package com.local.tvplayer;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -66,6 +68,31 @@ public class TvBridge {
                     String r = loadPlaylist(url);
                     back(key, r);
                 }).start();
+                break;
+            }
+            // 可达性探测：Windows 宿主一直有 probePlaylist，安卓这里漏了，
+            // 导致页面的「校验已导入源」把所有频道都判成异常（未知宿主调用：probePlaylist）。
+            case "probePlaylist": {
+                final String url = arg.optString("url", "");
+                final int sec = arg.optInt("timeoutSec", 8);
+                new Thread(() -> back(key, probePlaylist(url, sec))).start();
+                break;
+            }
+            // 用系统浏览器打开外链：WebView 里 window.open 没被宿主接管，点了全无反应
+            case "openExternal": {
+                final String url = arg.optString("url", "");
+                if (TextUtils.isEmpty(url)) { back(key, "{\"ok\":false,\"message\":\"地址为空\"}"); break; }
+                final String k = key;
+                ui.post(() -> {
+                    try {
+                        Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        act.startActivity(it);
+                        back(k, "{\"ok\":true}");
+                    } catch (Exception e) {
+                        back(k, "{\"ok\":false,\"message\":" + quote("无法打开浏览器：" + e.getMessage()) + "}");
+                    }
+                });
                 break;
             }
             case "attachPlayer": {
@@ -134,6 +161,136 @@ public class TvBridge {
         }
     }
 
+    /* ==================== 可达性探测（与 Windows 端逐条对齐） ====================
+     * 规则必须和 Program.cs 的 ProbePlaylist 完全一致，否则同一份清单在两端
+     * 会得出不同结论：HEAD 优先进不下载正文；服务器禁 HEAD（405/501）时退 GET，
+     * 只读前 2KB 就断开；非 2xx 原样把状态码交回页面 classify 判定。
+     * UA 也沿用 Windows 那一串——部分源按 UA 分流，两端不一致会一边通一边 403。
+     */
+    private static final String PROBE_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                    "Chrome/120.0 Safari/537.36 TvPlayer/1.0";
+
+    private static String probePlaylist(String url, int timeoutSec) {
+        if (TextUtils.isEmpty(url)) return probeJson(false, 0, 0, "地址为空");
+        if (!url.regionMatches(true, 0, "http://", 0, 7) && !url.regionMatches(true, 0, "https://", 0, 8)) {
+            return probeJson(false, 0, 0, "非 http(s) 地址，需原生通道");
+        }
+        final int sec = Math.min(Math.max(timeoutSec, 2), 30);
+        final int ms = sec * 1000;
+
+        // 1) HEAD：只拿响应头，不取正文
+        HttpURLConnection c = null;
+        try {
+            c = openProbeConn(url, "HEAD", ms);
+            int code = c.getResponseCode();
+            if (code != 405 && code != 501) {
+                boolean ok = code >= 200 && code < 300;
+                return probeJson(ok, code, headerLen(c), ok ? "" : ("HTTP " + code + " " + safeReason(c)));
+            }
+        } catch (java.net.SocketTimeoutException e) {
+            return probeJson(false, 0, 0, "请求超时（" + sec + " 秒）");
+        } catch (Exception e) {
+            return probeJson(false, 0, 0, msgOf(e));
+        } finally {
+            if (c != null) c.disconnect();
+        }
+
+        // 2) HEAD 被禁 → GET 只看响应头与前 2KB，随即断开
+        c = null;
+        try {
+            c = openProbeConn(url, "GET", ms);
+            int code = c.getResponseCode();
+            boolean ok = code >= 200 && code < 300;
+            long len = headerLen(c);
+            long head = 0;
+            if (ok) {
+                InputStream in = null;
+                try {
+                    in = c.getInputStream();
+                    byte[] buf = new byte[2048];
+                    head = in.read(buf);
+                    if (head < 0) head = 0;
+                } catch (Exception ignore) {
+                    // 读流异常不影响「可达」结论（与 Windows 端一致）
+                } finally {
+                    if (in != null) { try { in.close(); } catch (Exception ignore) { } }
+                }
+            }
+            return probeJson(ok, code, len > 0 ? len : head, ok ? "" : ("HTTP " + code + " " + safeReason(c)));
+        } catch (java.net.SocketTimeoutException e) {
+            return probeJson(false, 0, 0, "请求超时（" + sec + " 秒）");
+        } catch (Exception e) {
+            return probeJson(false, 0, 0, msgOf(e));
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** 探测用连接：手动跟随 3xx（HttpURLConnection 不会跨协议跟随，http→https 很常见） */
+    private static HttpURLConnection openProbeConn(String url, String method, int ms) throws Exception {
+        String cur = url;
+        for (int hop = 0; hop < 4; hop++) {
+            HttpURLConnection c = (HttpURLConnection) new URL(cur).openConnection();
+            c.setConnectTimeout(ms);
+            c.setReadTimeout(ms);
+            c.setInstanceFollowRedirects(false);
+            c.setUseCaches(false);
+            c.setRequestProperty("User-Agent", PROBE_UA);
+            c.setRequestProperty("Accept", "*/*");
+            c.setRequestProperty("Connection", "close");
+            try { c.setRequestMethod(method); } catch (Exception ignore) { }
+            int code = c.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = c.getHeaderField("Location");
+                c.disconnect();
+                if (TextUtils.isEmpty(loc)) throw new IllegalStateException("重定向缺少 Location");
+                cur = new URL(new URL(cur), loc).toString();
+                continue;
+            }
+            return c;
+        }
+        throw new IllegalStateException("重定向次数过多");
+    }
+
+    private static long headerLen(HttpURLConnection c) {
+        try {
+            String v = c.getHeaderField("Content-Length");
+            if (TextUtils.isEmpty(v)) return 0;
+            return Long.parseLong(v.trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static String safeReason(HttpURLConnection c) {
+        try {
+            String m = c.getResponseMessage();
+            return m == null ? "" : m;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String msgOf(Exception e) {
+        if (e == null) return "连接失败";
+        String m = String.valueOf(e.getMessage());
+        if (TextUtils.isEmpty(m) || "null".equals(m)) m = e.getClass().getSimpleName();
+        return m.length() > 120 ? m.substring(0, 120) : m;
+    }
+
+    private static String probeJson(boolean ok, int status, long bytes, String message) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("probe", true);
+            o.put("ok", ok);
+            o.put("status", status);
+            o.put("bytes", bytes);
+            o.put("message", message == null ? "" : message);
+        } catch (Exception ignore) { }
+        return o.toString();
+    }
+
     /** 原生网络拉取清单：不受 WebView 同源限制，可直连内网 IPTV 服务 */
     private static String loadPlaylist(String url) {
         if (TextUtils.isEmpty(url)) return "{\"ok\":false,\"message\":\"地址为空\"}";
@@ -146,7 +303,7 @@ public class TvBridge {
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
             c.setInstanceFollowRedirects(true);
-            c.setRequestProperty("User-Agent", "TvLivePlayer/1.0");
+            c.setRequestProperty("User-Agent", PROBE_UA);
             int code = c.getResponseCode();
             if (code < 200 || code >= 400) {
                 return "{\"ok\":false,\"message\":\"HTTP " + code + " " + esc(String.valueOf(c.getResponseMessage())) + "\"}";

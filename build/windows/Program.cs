@@ -43,7 +43,7 @@ namespace TvPlayer
     public sealed class MainForm : Form
     {
         /// 程序版本：与页面里的 APP_VERSION、安卓 versionName、GitHub Release tag 三处保持一致
-        private const string AppVersion = "5.12";
+        private const string AppVersion = "5.13";
 
         private readonly WebView2 _web = new WebView2();
         private readonly string _wwwRoot;
@@ -191,6 +191,17 @@ namespace TvPlayer
                 string.Join("\n", candidates));
         }
 
+        private static long ResourceBytes(System.Reflection.Assembly asm, System.Collections.Generic.List<string> names)
+        {
+            long total = 0;
+            foreach (var n in names)
+            {
+                try { using (var s = asm.GetManifestResourceStream(n)) { if (s != null) total += s.Length; } }
+                catch { }
+            }
+            return total;
+        }
+
         /// 把 exe 内嵌的网页核心解包到 %LOCALAPPDATA%\TvPlayerWin\web\<版本>\，返回该目录。
         /// 版本目录带 .stamp 标记（文件数|版本号），已完整解过就直接复用；旧版本目录顺手清掉。
         /// 没有内嵌资源（开发构建）时返回 null，让调用方回退到目录探测。
@@ -209,7 +220,9 @@ namespace TvPlayer
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "TvPlayerWin", "web", AppVersion);
             string stampFile = Path.Combine(root, ".stamp");
-            string want = names.Count + "|" + AppVersion;
+            // 戳里带上资源总字节数：同一版本号内改了前端（比如补丁重发包）也能被发现并重解，
+            // 否则“文件数|版本号”没变就会一直用着上一份旧页面。
+            string want = names.Count + "|" + AppVersion + "|" + ResourceBytes(asm, names);
 
             string entry = FirstEntryHtml(root);
             bool ready = entry != null && File.Exists(stampFile)
@@ -496,6 +509,8 @@ setTimeout(function(){ if (window.__tvHostReady) window.__tvHostReady(); }, 80);
                     case "playIptv": result = NotNative("iptv://", "IPTV 组播"); break;
                     case "playRtsp": result = NotNative("rtsp://", "RTSP 拉流"); break;
                     case "openExternalPlayer": result = OpenExternalPlayer(GetStr(payloadJson, "url"), GetStr(payloadJson, "playerPath")); break;
+                    // 用系统默认浏览器打开外链：WebView2 里 window.open 没接 NewWindowRequested 就没反应
+                    case "openExternal": result = OpenExternalUrl(GetStr(payloadJson, "url")); break;
                     case "setVolume": result = new { ok = true }; break;
                     case "attachPlayer": result = new { handled = false, message = "Windows 宿主默认使用 WebView2 内置解码（MSE/hls.js），未启用独立原生播放器表面。" }; break;
                     case "detachPlayer": result = new { handled = true }; break;
@@ -887,6 +902,26 @@ setTimeout(function(){ if (window.__tvHostReady) window.__tvHostReady(); }, 80);
             catch (Exception ex)
             {
                 return new { ok = false, message = "启动外部播放器失败：" + ex.Message };
+            }
+        }
+
+        /// 用系统默认浏览器打开外链（发布页/说明文档）。
+        /// 页面在 WebView2 里调 window.open 时，宿主没接 NewWindowRequested 就什么都不发生，
+        /// 所以统一走这里交给 ShellExecute，手机端由 TvBridge 用 Intent 实现同一语义。
+        private static object OpenExternalUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return new { ok = false, message = "地址为空" };
+            if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                return new { ok = false, message = "只允许打开 http(s) 链接" };
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                return new { ok = true, url };
+            }
+            catch (Exception ex)
+            {
+                return new { ok = false, message = "无法打开浏览器：" + ex.Message };
             }
         }
 

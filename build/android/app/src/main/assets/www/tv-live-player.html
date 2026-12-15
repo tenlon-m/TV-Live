@@ -927,6 +927,7 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
       <div class="updnotes hidden" id="updNotes"></div>
       <div class="updbar hidden" id="updBarWrap"><i id="updBar"></i></div>
       <p class="hint hidden" id="updTip"></p>
+      <p class="hint hidden" id="updPageUrl" style="word-break:break-all"></p>
       <div class="rowline" style="margin-top:14px">
         <button class="btn primary focusable hidden" id="btnUpdGo">下载并安装</button>
         <button class="btn ghost focusable hidden" id="btnUpdPage">打开下载页</button>
@@ -966,15 +967,15 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
 <div id="toast"></div>
 
 <!-- 载入顺序：播放库 → 自检测试流 → 解析器 → 在线源登记 → 宿主桥接 → 健康检测 → 播放控制 → 界面 -->
-<!-- ?v=30 是缓存版本号：改了脚本就把这个数字加一，WebView2 就不会再吃旧缓存 -->
-<script src="assets/hls.min.js?v=30"></script>
-<script src="assets/tv-data-sample.js?v=30"></script>
-<script src="assets/tv-source-parser.js?v=30"></script>
-<script src="assets/tv-online-sources.js?v=30"></script>
-<script src="assets/tv-bridge.js?v=30"></script>
-<script src="assets/tv-health.js?v=30"></script>
-<script src="assets/tv-player.js?v=30"></script>
-<script src="assets/tv-ui.js?v=30"></script>
-<script src="assets/tv-subtitle.js?v=30"></script>
+<!-- ?v=31 是缓存版本号：改了脚本就把这个数字加一，WebView2 就不会再吃旧缓存 -->
+<script src="assets/hls.min.js?v=31"></script>
+<script src="assets/tv-data-sample.js?v=31"></script>
+<script src="assets/tv-source-parser.js?v=31"></script>
+<script src="assets/tv-online-sources.js?v=31"></script>
+<script src="assets/tv-bridge.js?v=31"></script>
+<script src="assets/tv-health.js?v=31"></script>
+<script src="assets/tv-player.js?v=31"></script>
+<script src="assets/tv-ui.js?v=31"></script>
+<script src="assets/tv-subtitle.js?v=31"></script>
 </body>
 </html>

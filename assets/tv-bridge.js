@@ -30,7 +30,10 @@ window.TVBridge = (function () {
     delete pending[key];
     let r = raw;
     if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = { text: r }; } }
-    if (r && r.ok === false && r.message) p.reject(new Error(r.message));
+    /* 带 probe:true 的是「探测结论」而不是「调用失败」：ok:false 表示这条源不可达，
+       里面的 status 必须原样交给 TVHealth.classify 判定（404→失效、403→异常、证书→无法判定）。
+       早期一律 reject，导致状态码在桥里被丢掉，所有源都变成同一句“异常”。 */
+    if (r && r.ok === false && r.message && !r.probe) p.reject(new Error(r.message));
     else p.resolve(r || {});
   }
 
@@ -191,11 +194,13 @@ window.TVBridge = (function () {
       if (host()) {
         try {
           const r = await call('probePlaylist', { url: url, timeoutSec: timeoutSec || 8 });
-          if (r && r.probe) return { ok: !!r.ok, status: r.status || 0, bytes: r.bytes || 0, note: r.message || '' };
-          if (r && r.message) return { ok: false, status: 0, bytes: 0, note: r.message };
+          /* message 与 note 同时给出：TVHealth.classify 按 message 分类，老调用方读 note */
+          if (r && r.probe) return { ok: !!r.ok, status: r.status || 0, bytes: r.bytes || 0, note: r.message || '', message: r.message || '' };
+          if (r && r.message) return { ok: false, status: 0, bytes: 0, note: r.message, message: r.message };
         } catch (e) {
           if (String(e.message).indexOf('NO_HOST') !== 0) {
-            return { ok: false, status: 0, bytes: 0, note: String(e && e.message || e) };
+            const m = String(e && e.message || e);
+            return { ok: false, status: 0, bytes: 0, note: m, message: m };
           }
         }
       }
