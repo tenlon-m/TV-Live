@@ -142,7 +142,8 @@ public class TvBridge {
                 back(key, "{\"ok\":true}");
                 break;
             case "ping":
-                back(key, "{\"ok\":true,\"platform\":\"android-tv\"}");
+                back(key, "{\"ok\":true,\"platform\":\"android-tv\",\"variant\":\"" + BuildConfig.VARIANT
+                        + "\",\"version\":\"" + BuildConfig.VERSION_NAME + "\"}");
                 break;
             // 版本检测与自更新：查 GitHub 最新 release，下载 apk 后拉起系统安装器
             case "checkUpdate": {
@@ -384,6 +385,13 @@ public class TvBridge {
             return "{\"ok\":false,\"message\":\"下载地址无效\"}";
         }
         if (name == null || !name.toLowerCase().endsWith(".apk")) name = "TVLivePlayer-Android.apk";
+        // 变体闸门（页面已按变体挑包，这里是第二道）：标准版不装兼容版、兼容版不装标准版
+        boolean wantLite = "lite".equals(BuildConfig.VARIANT);
+        boolean liteName = name.toLowerCase().contains("lite");
+        if (wantLite != liteName) {
+            return "{\"ok\":false,\"message\":\"安装包变体不匹配（当前是"
+                    + (wantLite ? "兼容版" : "标准版") + "），已拒绝下载安装\"}";
+        }
         File dir = new File(act.getExternalFilesDir(null), "update");
         if (!dir.exists() && !dir.mkdirs()) dir = new File(act.getCacheDir(), "update");
         if (!dir.exists()) dir.mkdirs();

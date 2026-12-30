@@ -8,7 +8,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>电视直播播放器</AssemblyName>
     <RootNamespace>TvPlayer</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>5.14</Version>
     <Company>本地自建</Company>
     <Product>电视直播播放器（纯导入式）</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -18,6 +18,16 @@
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- 网页核心目录：标准版用 wwwroot，兼容版（-p:LiteVariant=true）用 wwwroot-lite -->
+    <WebRootDir Condition="'$(WebRootDir)' == ''">wwwroot</WebRootDir>
+  </PropertyGroup>
+
+  <!-- 兼容版（老 WebView 用）：同一套 C# 代码，只换网页核心、exe 名与 LITE 编译符号 -->
+  <PropertyGroup Condition="'$(LiteVariant)' == 'true'">
+    <DefineConstants>$(DefineConstants);LITE</DefineConstants>
+    <AssemblyName>电视直播播放器-兼容版</AssemblyName>
+    <WebRootDir>wwwroot-lite</WebRootDir>
+    <Product>电视直播播放器 兼容版（老 WebView）</Product>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,7 +37,7 @@
 
   <!-- 网页核心随 exe 一起输出到 wwwroot；单文件发布时解包到临时目录，故用相对路径查找 -->
   <ItemGroup>
-    <Content Include="wwwroot\**\*.*">
+    <Content Include="$(WebRootDir)\**\*.*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <TargetPath>wwwroot\%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
     </Content>
@@ -36,7 +46,7 @@
   <!-- 同一份网页核心再嵌进 exe 一份：应用内自更新只替换 exe，也能把新版页面一起带来
        （否则 exe 换了、旁边的 wwwroot 还是旧的，界面和版本号都不会变） -->
   <ItemGroup>
-    <EmbeddedResource Include="wwwroot\**\*.*">
+    <EmbeddedResource Include="$(WebRootDir)\**\*.*">
       <LogicalName>web/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
       <WithCulture>false</WithCulture>
     </EmbeddedResource>

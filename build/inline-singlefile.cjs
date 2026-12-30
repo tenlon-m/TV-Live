@@ -23,6 +23,17 @@ html = html.replace(/<script\s+src="([^"]+)"\s*><\/script>/g, (m, href) => {
   return '<script>/* ' + href + ' */\n' + code + '\n</script>';
 });
 
-fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
-fs.writeFileSync(out, html, 'utf8');
+// <link rel="stylesheet" href="assets/x.css"> → 内联
+// 兼容版多带一份 compat.css（老 WebView 的 gap / grid / inset 兜底），单文件版也必须带上，
+// 否则把 lite 的单文件版双击打开会丢掉全部老浏览器兼容样式。
+html = html.replace(/<link\s+rel="stylesheet"\s+href="([^"]+)"\s*\/?>/gi, (m, href) => {
+  const clean = href.split('?')[0];
+  const p = path.resolve(dir, clean);
+  if (!fs.existsSync(p)) { console.warn('缺失样式，原样保留：' + href); return m; }
+  const css = fs.readFileSync(p, 'utf8').replace(/<\/style/gi, '<\\/style');
+  console.log('内联 ' + href + ' (' + Math.round(css.length / 1024) + ' KB)');
+  return '<style>/* ' + href + ' */\n' + css + '\n</style>';
+});
+
+fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });fs.writeFileSync(out, html, 'utf8');
 console.log('已输出 ' + out + ' (' + Math.round(Buffer.byteLength(html) / 1024) + ' KB)');

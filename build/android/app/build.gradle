@@ -10,10 +10,32 @@ android {
         applicationId "com.local.tvplayer"
         minSdk 21
         targetSdk 34
-        versionCode 18
-        versionName "5.13"
+        versionCode 19
+        versionName "5.14"
         // 只保留中文字符串资源，减小体积
         resourceConfigurations += ['zh', 'en']
+    }
+
+    /* 两个安装包并行发布，共用同一套 Java 代码：
+         std  = 标准版（现代 WebView，ES2017 前端，体积小）
+         lite = 兼容版（ES5 + core-js polyfill + compat.css，给老车机 / 老盒子）
+       assets 目录 main 放标准版，src/lite/assets 覆盖成兼容版（同路径覆盖，Gradle 按 flavor 优先）。
+       applicationId 加 .lite 后缀是为了两个版本能同机共存、互不覆盖；
+       VARIANT 编译进 BuildConfig，宿主据此拒绝装错变体。 */
+    flavorDimensions "variant"
+    productFlavors {
+        std {
+            dimension "variant"
+            manifestPlaceholders = [appLabel: "电视直播播放器"]
+            buildConfigField "String", "VARIANT", "\"std\""
+        }
+        lite {
+            dimension "variant"
+            applicationIdSuffix ".lite"
+            versionNameSuffix "-lite"
+            manifestPlaceholders = [appLabel: "电视直播播放器 兼容版"]
+            buildConfigField "String", "VARIANT", "\"lite\""
+        }
     }
 
     signingConfigs {

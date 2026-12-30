@@ -35,3 +35,7 @@ node_modules/
 *.user
 Thumbs.db
 .DS_Store
+dist/windows-lite/
+dist/tv-live-player-single-lite.html
+build/lite-assets/
+dist/release/

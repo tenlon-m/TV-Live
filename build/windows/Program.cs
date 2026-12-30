@@ -43,7 +43,17 @@ namespace TvPlayer
     public sealed class MainForm : Form
     {
         /// 程序版本：与页面里的 APP_VERSION、安卓 versionName、GitHub Release tag 三处保持一致
-        private const string AppVersion = "5.13";
+        private const string AppVersion = "5.14";
+
+        /// 安装包变体：std = 标准版（现代 WebView，ES2017 前端）；lite = 兼容版（ES5 + polyfill，老 WebView）
+        /// 由 csproj 的 LiteVariant 属性注入 LITE 符号，两个 exe 各认自己的 Release 附件，互不串装。
+#if LITE
+        private const string AppVariant = "lite";
+        private const string VariantLabel = "兼容版";
+#else
+        private const string AppVariant = "std";
+        private const string VariantLabel = "标准版";
+#endif
 
         private readonly WebView2 _web = new WebView2();
         private readonly string _wwwRoot;
@@ -58,7 +68,7 @@ namespace TvPlayer
 
         public MainForm()
         {
-            Text = "电视直播播放器";
+            Text = "电视直播播放器" + (AppVariant == "lite" ? "  兼容版" : "");
             StartPosition = FormStartPosition.CenterScreen;
             Size = new System.Drawing.Size(1280, 760);
             MinimumSize = new System.Drawing.Size(480, 320);   // 允许缩小成小窗口播放（原 680x460 拖不到更小）
@@ -216,9 +226,10 @@ namespace TvPlayer
             }
             if (names.Count == 0) return null;
 
+            // 标准版沿用 web\<版本>；兼容版单独放 web-lite\<版本>，两个 exe 装在同一台机器上不打架
             string root = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "TvPlayerWin", "web", AppVersion);
+                "TvPlayerWin", AppVariant == "lite" ? "web-lite" : "web", AppVersion);
             string stampFile = Path.Combine(root, ".stamp");
             // 戳里带上资源总字节数：同一版本号内改了前端（比如补丁重发包）也能被发现并重解，
             // 否则“文件数|版本号”没变就会一直用着上一份旧页面。
@@ -514,7 +525,7 @@ setTimeout(function(){ if (window.__tvHostReady) window.__tvHostReady(); }, 80);
                     case "setVolume": result = new { ok = true }; break;
                     case "attachPlayer": result = new { handled = false, message = "Windows 宿主默认使用 WebView2 内置解码（MSE/hls.js），未启用独立原生播放器表面。" }; break;
                     case "detachPlayer": result = new { handled = true }; break;
-                    case "ping": result = new { ok = true, platform = "windows" }; break;
+                    case "ping": result = new { ok = true, platform = "windows", variant = AppVariant, version = AppVersion }; break;
                     case "subtitleAsr": result = await SubtitleAsr(GetStr(payloadJson, "url"), GetStr(payloadJson, "key"),
                                           GetStr(payloadJson, "model"), GetStr(payloadJson, "language"),
                                           GetStr(payloadJson, "responseFormat"), GetStr(payloadJson, "filename"),
@@ -1153,6 +1164,13 @@ setTimeout(function(){ if (window.__tvHostReady) window.__tvHostReady(); }, 80);
             fileName = Path.GetFileName(fileName);
             if (!fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 return new { ok = false, message = "Windows 端只接受 .exe 安装包" };
+
+            // 变体校验（页面已经按变体挑包，这里是第二道闸）：
+            // 标准版绝不装兼容版、兼容版也绝不装标准版，否则要么白屏、要么白丢新版能力。
+            bool wantLite = AppVariant == "lite";
+            bool liteName = fileName.IndexOf("lite", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (wantLite != liteName)
+                return new { ok = false, message = "安装包变体不匹配：当前是" + VariantLabel + "，已拒绝下载安装" };
 
             // 单文件发布时 ProcessPath 就是 exe 本体，用它做替换目标
             string self = Environment.ProcessPath;

@@ -1,0 +1,14 @@
+{
+  "name": "tv-live-compat-tools",
+  "private": true,
+  "version": "1.0.0",
+  "description": "把电视直播播放器的前端转译成 ES5，用于老 WebView 兼容版",
+  "dependencies": {
+    "@babel/core": "^7.29.21",
+    "@babel/preset-env": "^7.29.20",
+    "acorn": "^8.19.2",
+    "core-js-bundle": "^3.52.0",
+    "css-vars-ponyfill": "^2.4.9",
+    "regenerator-runtime": "^0.14.1"
+  }
+}

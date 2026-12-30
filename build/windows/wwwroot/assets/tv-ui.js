@@ -25,10 +25,22 @@
 
   /* 当前程序版本：三端（网页 / Windows exe / 安卓 APK）统一用这一个号，
      安卓 versionName、Release tag 都跟它对齐，检测更新只比这个字符串。 */
-  const APP_VERSION = '5.13';
+  const APP_VERSION = '5.14';
   const REPO = 'tenlon-m/TV-Live';
   const REL_API = 'https://api.github.com/repos/' + REPO + '/releases/latest';
   const REL_PAGE = 'https://github.com/' + REPO + '/releases/latest';
+  /* 安装包变体：std = 标准版（现代 WebView，ES2017 语法，体积小）；
+     lite = 兼容版（转译成 ES5 + core-js，老车机 / 老盒子 Chrome 40+ 也能跑）。
+     变体由 HTML 的 <meta name="tv-variant"> 声明，兼容版 HTML 由构建脚本改成 lite。
+     ★ 两个版本各自只认自己变体的 Release 附件，绝不互相串装。 */
+  const APP_VARIANT = (function () {
+    try {
+      var m = document.querySelector('meta[name="tv-variant"]');
+      return (m && m.getAttribute('content')) === 'lite' ? 'lite' : 'std';
+    } catch (e) { return 'std'; }
+  })();
+  const IS_LITE = APP_VARIANT === 'lite';
+  const VARIANT_LABEL = IS_LITE ? '兼容版' : '标准版';
 
   /* ---------- 状态 ---------- */
   const state = {
@@ -149,16 +161,81 @@
     updateSrcToolbar();
   }
 
+  /* 类别：侧栏只留一个「全部类别 ▾」按钮，完整类别清单在弹窗里选。
+     renderGroups 这个名字沿用（几十处调用点），实际做的是刷新按钮文字、汇总行和弹窗内容。 */
   function renderGroups() {
-    const box = $('groups');
+    const all = allChannels();
+    const shown = visibleChannels().length;
+    if ($('catLabel')) $('catLabel').textContent = (state.activeGroup === '全部' ? '全部类别' : state.activeGroup);
+    if ($('catCount')) $('catCount').textContent = shown;
+    if ($('catMeta')) {
+      const s = healthSummary();
+      const bits = [all.length + ' 个频道'];
+      if (state.activeGroup !== '全部') {
+        bits.push('本类 ' + all.filter(c => c.group === state.activeGroup).length);
+      }
+      if (state.query && state.query.trim()) bits.push('搜索「' + state.query.trim() + '」');
+      bits.push('通过 ' + s.ok + ' · 异常 ' + s.fail + ' · 失效 ' + s.dead);
+      $('catMeta').textContent = bits.join(' · ');
+    }
+    if ($('catModal') && !$('catModal').classList.contains('hidden')) renderCatList();
+  }
+
+  function renderCatList() {
+    const box = $('catList');
+    if (!box) return;
     box.innerHTML = '';
-    groupList().forEach(g => {
+    const all = allChannels();
+    const counts = {};
+    all.forEach(c => { const g = c.group || '未分组'; counts[g] = (counts[g] || 0) + 1; });
+    const rows = [{ name: '全部', n: all.length }].concat(
+      Object.keys(counts).map(k => ({ name: k, n: counts[k] }))
+    );
+    rows.forEach(r => {
       const b = document.createElement('button');
-      b.className = 'chip focusable' + (g === state.activeGroup ? ' on' : '');
-      b.textContent = g;
-      b.onclick = () => { state.activeGroup = g; renderGroups(); renderList(); Focus.refocus(); };
+      b.className = 'catrow focusable' + (r.name === state.activeGroup ? ' on' : '');
+      b.tabIndex = 0;
+      b.setAttribute('role', 'button');
+      const tick = document.createElement('span'); tick.className = 'tick';
+      tick.textContent = r.name === state.activeGroup ? '✓' : '';
+      const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = r.name;
+      const ct = document.createElement('span'); ct.className = 'ct'; ct.textContent = r.n + ' 个';
+      b.appendChild(tick); b.appendChild(nm); b.appendChild(ct);
+      b.onclick = () => pickCat(r.name);
       box.appendChild(b);
     });
+    const st = $('catStatus');
+    if (st) {
+      Array.prototype.forEach.call(st.querySelectorAll('[data-hf]'), x => {
+        x.classList.toggle('on', x.dataset.hf === state.healthFilter);
+      });
+      Array.prototype.forEach.call(st.querySelectorAll('[data-tog]'), x => {
+        x.classList.toggle('on', x.dataset.tog === 'dead' ? state.hideDead : state.hideFail);
+      });
+    }
+    if ($('healthSum')) {
+      const s = healthSummary();
+      $('healthSum').textContent = '通过 ' + s.ok + ' · 异常 ' + s.fail + ' · 失效 ' + s.dead + ' · 未检测 ' + s.unknown;
+    }
+  }
+
+  function openCats() {
+    renderCatList();
+    $('catModal').classList.remove('hidden');
+    const cur = $('catList') ? $('catList').querySelector('.catrow.on') || $('catList').querySelector('.catrow') : null;
+    mark(cur || $('btnCatClose'));
+  }
+  function closeCats(back) {
+    $('catModal').classList.add('hidden');
+    if (back !== false) mark($('btnCats'));
+  }
+  function pickCat(name) {
+    state.activeGroup = name;
+    renderGroups(); renderList();
+    closeCats(false);
+    const rows = document.querySelectorAll('.list .ch');
+    mark(rows.length ? rows[0] : $('btnCats'));
+    toast(name === '全部' ? '已显示全部类别' : ('已切换到「' + name + '」'), 'ok');
   }
 
   function renderList() {
@@ -320,7 +397,7 @@
   function openImport(tab) {
     $('importModal').classList.remove('hidden');
     if (tab) switchTab(tab); else switchTab($('importModal').querySelector('.tab.on').dataset.tab);
-    Focus.refocus();
+    enterModal($('importModal'), $('importModal').querySelector('.tab.on'));
   }
   function closeImport() { $('importModal').classList.add('hidden'); Focus.refocus(); }
   function switchTab(name) {
@@ -895,9 +972,18 @@
     $('editUrl').value = (cands[0] && cands[0].tag === 'custom') ? cands[0].u : '';
     $('editNote').value = '';
     $('editProbeResult').classList.add('hidden');
-    Focus.refocus();
+    enterModal($('editModal'));
   }
   function closeEditor() { $('editModal').classList.add('hidden'); editing = null; Focus.refocus(); }
+
+  /* 弹窗打开时把焦点搬进去：不搬的话方向键还在背后的频道列表里跳，
+     电视遥控器就永远选不到弹窗里的按钮（"导入频道源窗口里方向键没用"就是这一条）。 */
+  function enterModal(mask, prefer) {
+    const items = modalItems(mask);
+    if (!items.length) return;
+    const el = (prefer && items.indexOf(prefer) >= 0) ? prefer : items[0];
+    mark(el);
+  }
 
   async function probeEditorUrl() {
     const u = $('editUrl').value.trim();
@@ -921,77 +1007,158 @@
     toast(u ? '已改用你的地址，拉取时优先尝试' : '已恢复官方候选地址', 'ok');
   }
 
-  /* ---------- 遥控器焦点导航 ---------- */
+  /* ---------- 遥控器焦点导航 ----------
+     电视端此前的三个毛病都出在这一层：
+     ① 焦点池只有「侧栏(分组 chips + 频道行)」和「控制栏」，顶栏的导入/电视模式按钮不在任何池里，
+        所以遥控器怎么按都到不了顶部按钮栏；
+     ② 电视模式下焦点一旦落在频道行，↑↓ 全部被"换台"吃掉（还带环回），永远跳不出列表；
+     ③ 弹窗打开时 activeZone() 仍按侧栏判断，弹窗里的按钮不在池中，
+        方向键于是在背后的频道列表里乱窜，导入窗口里根本选不到按钮。
+     现在按区域导航：顶栏 top → 面板头 head（搜索框 / 类别按钮）→ 频道行 rows → 控制栏 ctl；
+     列表第一行再按 ↑ 跳面板头、最后一行按 ↓ 跳控制栏；有弹窗时一律走弹窗内的焦点陷阱。 */
+
+  function visibleOf(nodes) {
+    return Array.prototype.slice.call(nodes).filter(function (el) {
+      return el && el.offsetParent !== null && !el.closest('.hidden');
+    });
+  }
+  function topItems() { return visibleOf(document.querySelectorAll('.topbar .focusable')); }
+  function headItems() { return visibleOf(document.querySelectorAll('.panel-head .focusable')); }
+  function rowItems() { return visibleOf(document.querySelectorAll('.list .ch')); }
+  function ctlItems() { return visibleOf(document.querySelectorAll('.controls .focusable, .screen .fsbtn')); }
+
+  /* 打开中的弹窗（.mask 未隐藏）；后开的盖前面的，所以从后往前找 */
+  function openMask() {
+    const masks = Array.prototype.slice.call(document.querySelectorAll('.mask'));
+    for (var i = masks.length - 1; i >= 0; i--) if (!masks[i].classList.contains('hidden')) return masks[i];
+    return null;
+  }
+  function modalItems(mask) { return visibleOf(mask.querySelectorAll('.focusable')); }
+
   const Focus = {
-    items: [], idx: -1,
-    collect() {
-      const sel = '.focusable';
-      this.items = Array.prototype.slice.call(document.querySelectorAll(sel))
-        .filter(el => el.offsetParent !== null && !el.closest('.hidden'));
-      // 列表按可见顺序，频道行加入
-      const rows = Array.prototype.slice.call(document.querySelectorAll('.list .ch'));
-      this.items = this.items.filter(el => !el.classList.contains('ch'));
-      const panel = Array.prototype.slice.call(document.querySelectorAll('.panel .focusable'));
-      const groups = Array.prototype.slice.call(document.querySelectorAll('.groups .chip'));
-      const ctl = Array.prototype.slice.call(document.querySelectorAll('.controls .focusable'));
-      return { panel: panel.concat(rows).filter(Boolean), groups: groups, ctl: ctl, rows: rows };
-    },
+    collect() { return { top: topItems(), head: headItems(), rows: rowItems(), ctl: ctlItems() }; },
     current() { return document.activeElement; },
     refocus() {
       const a = this.current();
       if (a && a.classList && a.classList.contains('focused')) mark(a);
     },
-    move(dir, zone) {
-      // zone: 'panel' | 'controls'
-      const groups = Array.prototype.slice.call(document.querySelectorAll('.groups .chip'));
-      const rows = Array.prototype.slice.call(document.querySelectorAll('.list .ch'));
-      const ctl = Array.prototype.slice.call(document.querySelectorAll('.controls .focusable')).filter(el => el.offsetParent !== null);
-      const panelEls = groups.concat(rows);
-      const cur = document.activeElement;
-
-      let pool, idx;
-      if (zone === 'controls') { pool = ctl; idx = pool.indexOf(cur); }
-      else { pool = panelEls; idx = pool.indexOf(cur); }
-
-      if (dir === 'up' || dir === 'down') {
-        if (zone === 'controls' && dir === 'up') {
-          if (panelEls.length) return focusEl(panelEls[Math.max(0, panelEls.length - 1)], true);
-          if (groups.length) return focusEl(groups[0], true);
-        }
-        if (!pool.length) return;
-        if (idx < 0) idx = dir === 'down' ? -1 : pool.length;
-        const next = pool[Math.min(pool.length - 1, Math.max(0, idx + (dir === 'down' ? 1 : -1)))];
-        return focusEl(next, dir === 'down' && pool === rows);
-      }
-      // 左右
-      if (dir === 'right' && zone === 'panel' && cur && cur.classList.contains('chip')) {
-        const i = groups.indexOf(cur);
-        if (i >= 0 && i < groups.length - 1) return focusEl(groups[i + 1]);
-      }
-      if (dir === 'left' && zone === 'panel' && cur && cur.classList.contains('chip')) {
-        const i = groups.indexOf(cur);
-        if (i > 0) return focusEl(groups[i - 1]);
-      }
-      if (dir === 'right' && zone === 'panel') { if (ctl.length) return focusEl(ctl[0], false, 'controls'); }
-      if (dir === 'left' && zone === 'controls') {
-        if (panelEls.length) return focusEl(panelEls[Math.min(panelEls.length - 1, Math.max(0, rows.indexOf(cur)))] || panelEls[0], false, 'panel');
-      }
-      if (dir === 'right' && zone === 'controls') {
-        const j = ctl.indexOf(cur); if (j >= 0 && j < ctl.length - 1) return focusEl(ctl[j + 1], false, 'controls');
-      }
-      if (dir === 'left' && zone === 'controls') {
-        const j = ctl.indexOf(cur); if (j > 0) return focusEl(ctl[j - 1], false, 'controls');
-      }
-    }
+    move(dir) { navigate(dir); }
   };
+
+  function navigate(dir) {
+    const mask = openMask();
+    if (mask) return navModal(mask, dir);
+
+    const cur = document.activeElement;
+    const top = topItems(), head = headItems(), rows = rowItems(), ctl = ctlItems();
+    const inRows = !!(cur && cur.classList && cur.classList.contains('ch'));
+    const inTop = !!(cur && cur.closest && cur.closest('.topbar'));
+    const inHead = !!(cur && cur.closest && cur.closest('.panel-head'));
+    const inCtl = !!(cur && cur.closest && cur.closest('.controls'));
+
+    // 没有焦点（刚启动 / 点过画面）：上=面板头，下=频道列表首行
+    if (!cur || cur === document.body || (!inRows && !inTop && !inHead && !inCtl)) {
+      if (dir === 'up') { const t = head[head.length - 1] || top[top.length - 1]; if (t) return mark(t); return; }
+      if (dir === 'down') { const d = rows[0] || ctl[0]; if (d) return mark(d); return; }
+      return;
+    }
+
+    if (inTop) {
+      if (dir === 'down') return mark(head[0] || rows[0] || ctl[0]);
+      if (dir === 'left' || dir === 'right') {
+        const i = top.indexOf(cur), j = i + (dir === 'right' ? 1 : -1);
+        if (j >= 0 && j < top.length) return mark(top[j]);
+      }
+      return;   // 顶栏再往上没有了
+    }
+
+    if (inHead) {
+      if (dir === 'up') return mark(top[top.length - 1] || head[0]);
+      if (dir === 'down') return mark(rows[0] || ctl[0]);
+      if (dir === 'left' || dir === 'right') {
+        const i = head.indexOf(cur), j = i + (dir === 'right' ? 1 : -1);
+        if (j >= 0 && j < head.length) return mark(head[j]);
+      }
+      return;
+    }
+
+    if (inCtl) {
+      if (dir === 'up') return mark(rows.length ? rows[rows.length - 1] : (head[head.length - 1] || top[top.length - 1]));
+      if (dir === 'down') return;
+      const i = ctl.indexOf(cur), j = i + (dir === 'right' ? 1 : -1);
+      if (j >= 0 && j < ctl.length) return mark(ctl[j]);
+      if (j < 0 && rows.length) return mark(rows[0]);
+      return;
+    }
+
+    if (inRows) {
+      const i = rows.indexOf(cur);
+      if (dir === 'up') {
+        if (i <= 0) return mark(head[head.length - 1] || top[top.length - 1]);   // 到第一行再按 ↑ 跳出去
+        if (state.tvMode) return stepChannel(-1);
+        return mark(rows[i - 1]);
+      }
+      if (dir === 'down') {
+        if (i >= rows.length - 1) return mark(ctl[0] || rows[rows.length - 1]);   // 到最后一行再按 ↓ 进控制栏
+        if (state.tvMode) return stepChannel(1);
+        return mark(rows[i + 1]);
+      }
+      if (dir === 'right') return mark(ctl[0] || cur);
+      if (dir === 'left') return mark(head[head.length - 1] || cur);
+    }
+  }
+
+  /* 把弹窗里的可聚焦控件按屏幕位置分成「行」，行内按水平位置排序。
+     这样一排页签 / 一排 chips 只算一行，↓ 会整行跳过去，不会一个一个页签挪。 */
+  function modalRows(items) {
+    const rows = [];
+    items.forEach(function (el) {
+      const r = el.getBoundingClientRect();
+      const cy = r.top + r.height / 2, cx = r.left + r.width / 2;
+      let row = null;
+      for (var k = 0; k < rows.length; k++) {
+        if (Math.abs(rows[k].cy - cy) <= 16) { row = rows[k]; break; }
+      }
+      if (!row) { row = { cy: cy, els: [] }; rows.push(row); }
+      row.els.push({ el: el, cx: cx });
+    });
+    rows.sort(function (a, b) { return a.cy - b.cy; });
+    rows.forEach(function (row) { row.els.sort(function (a, b) { return a.cx - b.cx; }); });
+    return rows;
+  }
+
+  /* 弹窗内：←→ 在同一行里横着走，↑↓ 换到上一/下一行并落到水平最近的那个控件；到顶到底环回 */
+  function navModal(mask, dir) {
+    const items = modalItems(mask);
+    if (!items.length) return;
+    const cur = document.activeElement;
+    const rows = modalRows(items);
+    let ri = -1, ci = -1;
+    rows.forEach(function (row, k) { row.els.forEach(function (it, m) { if (it.el === cur) { ri = k; ci = m; } }); });
+    if (ri < 0 || ci < 0) return mark(items[0]);
+
+    if (dir === 'left' || dir === 'right') {
+      const j = ci + (dir === 'right' ? 1 : -1);
+      if (j >= 0 && j < rows[ri].els.length) return mark(rows[ri].els[j].el);
+      return;   // 行首/行尾再横推就停住，避免跳到别的行
+    }
+
+    const step = dir === 'down' ? 1 : -1;
+    let nr = rows[ri + step];
+    if (!nr) nr = rows[step > 0 ? 0 : rows.length - 1];   // 环回，免得方向键把自己困在某一行
+    const cx = rows[ri].els[ci].cx;
+    let best = nr.els[0], bd = Infinity;
+    nr.els.forEach(function (it) { const d = Math.abs(it.cx - cx); if (d < bd) { bd = d; best = it; } });
+    mark(best.el);
+  }
   function mark(el) {
     document.querySelectorAll('.focused').forEach(x => x.classList.remove('focused'));
     if (!el) return;
     el.classList.add('focused');
     try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
-    if (el.closest('.list')) el.scrollIntoView({ block: 'nearest' });
+    if (el.closest('.list, .catlist')) { try { el.scrollIntoView({ block: 'nearest' }); } catch (e) { } }
   }
-  function focusEl(el, playIfRow, forceZone) {
+  function focusEl(el, playIfRow) {
     if (!el) return;
     mark(el);
     if (playIfRow && el.classList.contains('ch')) {
@@ -999,7 +1166,12 @@
       if (state.tvMode) el.click();
     }
   }
-  document.addEventListener('focusin', e => { if (e.target.classList) mark(e.target); });
+  document.addEventListener('focusin', e => {
+    if (e.target && e.target.classList && e.target.classList.contains('focusable')) mark(e.target);
+  });
+
+  /* 其它模块（字幕设置弹窗等）也要把焦点搬进自己的弹窗，这里暴露最小接口 */
+  window.TVUiFocus = { enter: function (mask, prefer) { enterModal(mask, prefer); }, mark: function (el) { mark(el); } };
 
   /* ---------- 键盘 / 遥控器 ---------- */
   const KEYMAP = {
@@ -1012,12 +1184,6 @@
     PageUp: ['prev', null], PageDown: ['next', null]
   };
 
-  function activeZone() {
-    const cur = document.activeElement;
-    if (cur && cur.closest('.controls')) return 'controls';
-    return 'panel';
-  }
-
   // 焦点是否在频道行上（电视模式主状态）
   function onChannelRow() {
     const cur = document.activeElement;
@@ -1027,51 +1193,66 @@
   let _doSeek = null;
 
   function onKey(e) {
-    // 输入框内不拦截方向键与数字
+    const key = e.key, code = e.code;
     const t = e.target;
-    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
-    if (typing && !(e.code === 'Escape' || e.key === 'Escape')) return;
+    const tag = t && t.tagName;
+    const itype = (tag === 'INPUT' && t.type) ? String(t.type).toLowerCase() : '';
+    // 文本类输入框：左右键留给光标；上下键交给焦点导航（否则进了输入框就再也出不来）
+    const isText = tag === 'TEXTAREA' || (tag === 'INPUT' && ['text', 'search', 'number', 'password', 'url', 'email', 'tel'].indexOf(itype) >= 0);
+    const isSel = tag === 'SELECT';
+    if ((isText || isSel) && !(key === 'Escape' || code === 'Escape')) {
+      if (isSel) return;                                    // 下拉框的上下键要改选项，不抢
+      if (key !== 'ArrowUp' && key !== 'ArrowDown') return;  // 其余按键交给输入框自己
+    }
 
-    const m = KEYMAP[e.key] || KEYMAP[e.code];
+    const m = KEYMAP[key] || KEYMAP[code];
     if (m) {
-      e.preventDefault();
-      const [act, zone] = m;
+      if (e.preventDefault) e.preventDefault();
+      const act = m[0];
+      const mask = openMask();
       if (act === 'ok') {
         const cur = document.activeElement;
-        if (cur && cur.click) cur.click();
-        else if (!cur || cur.tagName === 'BODY') { TVPlayer.toggle(); }
-      } else if (act === 'back') {
-        // 返回键逐层退出：CSS 兜底全屏 → 导入弹窗 → 错误提示层。
+        if (cur && cur !== document.body && cur.click) cur.click();
+        else TVPlayer.toggle();
+        return;
+      }
+      if (act === 'back') {
+        // 返回键逐层退出：弹窗 → CSS 兜底全屏 → 错误提示层。
         // window.__backHandled 供安卓宿主判断"网页已消费返回"，否则宿主继续网页后退/退出
         let handled = false;
-        if (document.body.classList.contains('fs')) { cssFs(false); handled = true; }
-        else if (!$('importModal').classList.contains('hidden')) { closeImport(); handled = true; }
+        if (mask) {
+          if (mask.id === 'catModal') closeCats();
+          else if (mask.id === 'importModal') closeImport();
+          else if (mask.id === 'editModal') closeEditor();
+          else if ($('btnSubClose') && mask === $('subModal')) $('btnSubClose').click();
+          else mask.classList.add('hidden');
+          handled = true;
+        }
+        else if (document.body.classList.contains('fs')) { cssFs(false); handled = true; }
         else if (!$('ovError').classList.contains('hidden')) { showOverlay(''); handled = true; }
         try { window.__backHandled = handled; } catch (err) { }
-      } else if (act === 'menu') openImport();
-      else if (act === 'next') stepChannel(1);
-      else if (act === 'prev') stepChannel(-1);
-      else if (state.tvMode && (act === 'up' || act === 'down') && onChannelRow()) {
-        // 电视模式：焦点已在频道行上，上下键 = 直接换台（焦点随播放一起走）
-        stepChannel(act === 'down' ? 1 : -1);
+        return;
       }
-      else if (state.tvMode && act === 'left' && onChannelRow()) {
+      if (act === 'menu') { openImport(); return; }
+      if (act === 'next') { stepChannel(1); return; }
+      if (act === 'prev') { stepChannel(-1); return; }
+      if (!mask && state.tvMode && act === 'left' && onChannelRow()) {
         // 电视模式 + 焦点在频道行：← = 时移快退 15s（按住连发即持续快退）。
-        // 原先此键为死键；→ 键保留跳控制栏（遥控器进入控制栏的唯一通道，不能抢）。
+        // → 键保留"跳控制栏"（遥控器进入控制栏的唯一通道，不能抢）。
         if (_doSeek) _doSeek(-15);
+        return;
       }
-      else if (state.tvMode && document.activeElement === document.body) {
-        // 电视模式 + 无焦点控件（刚启动/点击画面后）：←→ 时移快退/快进，↑↓ 直接换台
-        if (act === 'left' && _doSeek) _doSeek(-15);
-        else if (act === 'right' && _doSeek) _doSeek(15);
-        else if (act === 'up') stepChannel(-1);
-        else if (act === 'down') stepChannel(1);
-        else Focus.move(act, activeZone());
+      if (!mask && state.tvMode && document.activeElement === document.body) {
+        // 无焦点控件（刚启动/点击画面后）：←→ 时移快退/快进，↑↓ 直接换台
+        if (act === 'left' && _doSeek) { _doSeek(-15); return; }
+        if (act === 'right' && _doSeek) { _doSeek(15); return; }
+        if (act === 'up') { stepChannel(-1); return; }
+        if (act === 'down') { stepChannel(1); return; }
       }
-      else Focus.move(act, zone || activeZone());
+      navigate(act);
       return;
     }
-    if (/^[0-9]$/.test(e.key)) { digit(e.key); return; }
+    if (/^[0-9]$/.test(e.key) && !isText && !isSel) { digit(e.key); return; }
     if (e.key === '+' || e.key === 'ArrowVolumeUp') { bumpVol(.05); return; }
     if (e.key === '-') { bumpVol(-.05); return; }
   }
@@ -1132,6 +1313,16 @@
     if (/android/i.test(p)) return 'android';
     if (/windows/i.test(p)) return 'windows';
     return 'web';
+  }
+
+  /* 附件选择：两个变体在同一个 Release 里并行发布，文件名用 -lite 区分
+     （TVLivePlayer-Android-lite-5.14.apk / TVLivePlayer-Windows-x64-lite-5.14.exe）。
+     ★ 变体必须严格对号：标准版不能把兼容版包装进来，反之亦然——
+       装错了要么白屏（老 WebView），要么丢掉新版能力（新设备跑 ES5 包）。 */
+  function pickAsset(assets, want) {
+    const list = (assets || []).filter(function (a) { return a && want.test(a.name || ''); });
+    const mine = list.filter(function (a) { return IS_LITE ? /lite/i.test(a.name) : !/lite/i.test(a.name); });
+    return mine[0] || null;
   }
   function updShow() { if ($('updModal')) $('updModal').classList.remove('hidden'); }
   function updHide() { if ($('updModal')) $('updModal').classList.add('hidden'); }
@@ -1207,23 +1398,23 @@
       const newer = verCmp(rel.tag, APP_VERSION) > 0;
       if (!newer) {
         updTitle('已是最新版本');
-        updMeta('当前版本 v' + APP_VERSION + '，GitHub 最新 ' + (rel.tag || '—') + '。');
+        updMeta('当前版本 v' + APP_VERSION + '（' + VARIANT_LABEL + '），GitHub 最新 ' + (rel.tag || '—') + '。');
         updBtn(false, true);
         return;
       }
       const want = plat === 'android' ? /\.apk$/i : /\.exe$/i;
-      const asset = (rel.assets || []).find(function (a) { return want.test(a.name); });
+      const asset = pickAsset(rel.assets, want);
       UPD.asset = asset || null;
       updTitle('发现新版本 ' + rel.tag);
-      updMeta('当前 v' + APP_VERSION + ' → 最新 ' + rel.tag +
-        '（' + (plat === 'android' ? '安卓' : plat === 'windows' ? 'Windows' : '网页') + '）');
+      updMeta('当前 v' + APP_VERSION + '（' + VARIANT_LABEL + '）→ 最新 ' + rel.tag +
+        '（' + (plat === 'android' ? '安卓 · ' : plat === 'windows' ? 'Windows · ' : '网页 · ') + VARIANT_LABEL + '）');
       updNotes(String(rel.body || '').replace(/\r/g, '').trim() || '（该版本没有填写更新说明）');
       if (asset) {
         const mb = asset.size ? (asset.size / 1048576).toFixed(1) + ' MB' : '';
         updTip('安装包：' + asset.name + (mb ? '（' + mb + '）' : ''), 'ok');
         updBtn(true, true);
       } else {
-        updTip('该版本没有提供当前平台的安装包，请到发布页手动下载。', 'err');
+        updTip('该版本没有提供「' + VARIANT_LABEL + '」的安装包（不会给你装错变体），请到发布页手动下载对应版本。', 'err');
         updBtn(false, true);
       }
     } catch (e) {
@@ -1453,30 +1644,30 @@
     const bCleanFail = $('btnCleanFail'); if (bCleanFail) bCleanFail.onclick = cleanFail;
     const bMarks = $('btnClearMarks'); if (bMarks) bMarks.onclick = clearAllMarks;
 
-    /* 健康筛选 */
-    const hf = $('healthFilter');
-    if (hf) hf.onchange = () => {
-      state.healthFilter = hf.value;
-      // 下拉已经精确指定了某一类状态，两个复选框就没意义了，统一放开避免"选了没结果"
-      if (hf.value !== 'all') {
-        const hd = $('hideDead'), hfx = $('hideFail');
-        if (hd) { hd.checked = false; state.hideDead = false; }
-        if (hfx) { hfx.checked = false; state.hideFail = false; }
-      }
-      renderList(); Focus.refocus();
-    };
-    const hdb = $('hideDead');
-    if (hdb) hdb.onchange = () => {
-      state.hideDead = hdb.checked;
-      if (hdb.checked) { state.healthFilter = 'all'; if (hf) hf.value = 'all'; }
-      renderList(); Focus.refocus();
-    };
-    const hfb = $('hideFail');
-    if (hfb) hfb.onchange = () => {
-      state.hideFail = hfb.checked;
-      if (hfb.checked) { state.healthFilter = 'all'; if (hf) hf.value = 'all'; }
-      renderList(); Focus.refocus();
-    };
+    /* 频道类别（弹窗）：状态 chips 单选 + 隐藏失效/异常两个开关 + 类别清单 */
+    if ($('btnCats')) $('btnCats').onclick = openCats;
+    if ($('btnCatClose')) $('btnCatClose').onclick = () => closeCats();
+    const stRow = $('catStatus');
+    if (stRow) {
+      stRow.onclick = e => {
+        const b = e.target.closest ? e.target.closest('[data-hf],[data-tog]') : null;
+        if (!b) return;
+        if (b.dataset.hf) {
+          state.healthFilter = b.dataset.hf;
+          // 下拉精确指定了某一类状态时，两个隐藏开关就没意义了，统一放开避免"选了没结果"
+          if (b.dataset.hf !== 'all') { state.hideDead = false; state.hideFail = false; }
+        } else if (b.dataset.tog === 'dead') {
+          state.hideDead = !state.hideDead;
+          if (state.hideDead) state.healthFilter = 'all';
+        } else if (b.dataset.tog === 'fail') {
+          state.hideFail = !state.hideFail;
+          if (state.hideFail) state.healthFilter = 'all';
+        }
+        renderGroups(); renderList();
+        mark(b);
+      };
+    }
+    if ($('catModal')) $('catModal').onclick = e => { if (e.target === $('catModal')) closeCats(); };
 
     $('btnAddOne').onclick = () => {
       const name = $('oneName').value.trim(), url = $('oneUrl').value.trim();
@@ -1775,7 +1966,7 @@
   /* ---------- 启动 ---------- */
   function boot() {
     // 标题后的版本号 + 宿主下载进度通道
-    const verEl = $('appVer'); if (verEl) { verEl.textContent = 'v' + APP_VERSION; verEl.title = '当前程序版本 v' + APP_VERSION; }
+    const verEl = $('appVer'); if (verEl) { verEl.textContent = 'v' + APP_VERSION + ' ' + VARIANT_LABEL; verEl.title = '当前程序版本 v' + APP_VERSION + '（' + VARIANT_LABEL + '）'; }
     bindUpdateProgress();
     // 只有本机从未存过频道数据（首次运行）才放示例流；已管理过则尊重用户的选择，包括清空
     if (!load()) seedSample();
@@ -1793,11 +1984,7 @@
         // ① 先把左侧定位到上次频道所在分组，并清掉会把它滤掉的搜索/失效过滤
         state.activeGroup = last.group || '全部';
         state.query = ''; $('searchBox').value = '';
-        if (state.healthFilter && state.healthFilter !== 'all') {
-          state.healthFilter = 'all'; const hf = $('healthFilter'); if (hf) hf.value = 'all';
-        }
-        if (state.hideDead) { state.hideDead = false; const hd = $('hideDead'); if (hd) hd.checked = false; }
-        if (state.hideFail) { state.hideFail = false; const hfx = $('hideFail'); if (hfx) hfx.checked = false; }
+        state.healthFilter = 'all'; state.hideDead = false; state.hideFail = false;
         renderGroups(); renderList();
         // ② 计算可见列表并起播（playAt 内部会重建列表 DOM）
         const list = visibleChannels();

@@ -1,0 +1,37 @@
+/* 兼容版样式兜底（只在 lite 包里加载）
+   目标内核：Android System WebView / Chrome 40~80 这一档，缺的不是语法而是 CSS 特性：
+   flex gap(84+)、CSS Grid(57+)、inset(87+)、min()/clamp()(79+)。
+   缺 gap 只是"挤"，缺 inset 会让 .mask / .overlay 没有尺寸（弹窗直接看不见），所以必须兜。 */
+
+/* ① inset:0 简写 → 显式四边 */
+.mask, .overlay, .screen .native-host { top: 0; right: 0; bottom: 0; left: 0; }
+
+/* ② Grid 居中 → flex 居中 */
+.mask { display: flex; align-items: center; justify-content: center; padding: 16px; }
+.overlay { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.brand .mark, .ch .logo { display: flex; align-items: center; justify-content: center; }
+.grid2, .subgrid { display: block; }
+.grid2 > * + *, .subgrid > * + * { margin-top: 12px; }
+
+/* ③ min()/clamp() 宽度 → 定宽 + max-width */
+.mask .sheet { width: auto !important; max-width: 880px; }
+.mask .sheet.narrow { max-width: 660px; }
+#subState { max-width: 72%; }
+#subBox { bottom: 40px; }
+body.tv #subBox { bottom: 62px; }
+body.fs #subBox { bottom: 9vh; }
+
+/* ④ 横向 flex 的 gap → 子项外边距（gap 需 Chrome 84） */
+.topbar > * + *, .brand > * + *, .controls > * + *, .cgroup > * + *,
+.rowline > * + *, .search > * + *, .tabs > * + *, .chiprow > * + *,
+.filterline > * + *, .sheet-head > * + *, .srcrow > * + *, .headrow > * + *,
+.olist > * + * { margin-left: 7px; }
+
+/* 纵向堆叠的 gap → 上外边距 */
+#toast > * + *, .catlist > * + * { margin-top: 8px; }
+.catlist > * { margin-bottom: 2px; }
+
+/* ⑤ 其它小兜底 */
+.sheet { max-height: 88vh; }
+.mask { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.controls { flex-wrap: wrap; }

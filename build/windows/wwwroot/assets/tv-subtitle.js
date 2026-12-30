@@ -1114,6 +1114,8 @@ window.TVSubtitle = (function () {
     fillForm();
     var m = $('subModal');
     if (m) m.classList.remove('hidden');
+    // 焦点搬进弹窗，否则遥控器方向键还在背后的列表里跳（与导入弹窗同一个坑）
+    if (window.TVUiFocus) window.TVUiFocus.enter(m);
   }
   function closeSettings() {
     var m = $('subModal');
