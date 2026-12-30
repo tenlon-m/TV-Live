@@ -12,10 +12,10 @@
 
 | 文件 | 说明 |
 |---|---|
-| `TVLivePlayer-Windows-x64-5.14.exe` | **标准版**，Windows 10/11 x64，双击即用（需 WebView2 ≥ 55，Win10/11 默认满足） |
-| `TVLivePlayer-Windows-x64-lite-5.14.exe` | **兼容版**，老系统 / 老 WebView2 用，页面已降级为 ES5 + polyfill |
-| `TVLivePlayer-Android-5.14.apk` | **标准版**，安卓手机 / 电视盒（需系统 WebView ≥ 55），覆盖安装即可升级，频道数据保留 |
-| `TVLivePlayer-Android-lite-5.14.apk` | **兼容版**，老车机 / 老电视（WebView ≥ 40 即可），包名 `com.local.tvplayer.lite`，可与标准版同机共存 |
+| `TVLivePlayer-Windows-x64-5.15.exe` | **标准版**，Windows 10/11 x64，双击即用（需 WebView2 ≥ 55，Win10/11 默认满足） |
+| `TVLivePlayer-Windows-x64-lite-5.15.exe` | **兼容版**，老系统 / 老 WebView2 用，页面已降级为 ES5 + polyfill |
+| `TVLivePlayer-Android-5.15.apk` | **标准版**，安卓手机 / 电视盒（需系统 WebView ≥ 55），覆盖安装即可升级，频道数据保留 |
+| `TVLivePlayer-Android-lite-5.15.apk` | **兼容版**，老车机 / 老电视（WebView ≥ 40 即可），包名 `com.local.tvplayer.lite`，可与标准版同机共存 |
 | `tv-live-player-single.html` | 单文件网页版（标准版），浏览器直接打开 |
 | `tv-live-player-single-lite.html` | 单文件网页版（兼容版），老浏览器用 |
 
@@ -24,19 +24,35 @@
 
 ## 版本与更新
 
-程序左上角标题后显示当前版本与变体（如 `v5.14 标准版` / `v5.14 兼容版`）。导入频道源弹窗里有「检测更新」按钮，点击后会查询本仓库的最新 Release：
+程序左上角标题后显示当前版本与变体（如 `v5.15 标准版` / `v5.15 兼容版`）。导入频道源弹窗里有「检测更新」按钮，点击后会查询本仓库的最新 Release：
 
 - 有新版本 → 显示版本说明，Windows 端直接下载新 exe 并替换重启；安卓端下载新 APK 并拉起系统安装器
 - 已是最新 → 提示当前版本
 - 无网络 / 查询失败 → 只提示失败原因，不影响播放
 - **两个变体各更新各的**：标准版只挑不带 `lite` 的附件，兼容版只挑带 `lite` 的附件；没有对应附件时明确提示「该版本没有提供〈变体〉的安装包」，绝不装错。宿主侧还有第二道闸：Windows `DownloadUpdate`、安卓 `TvBridge.downloadApk` 都会再核对文件名与自身变体一致，不一致直接拒绝。
 
-版本号规则：`主版本.次版本`（如 `5.14`），对应 Release tag `v5.14`。安卓 `versionName` 与 Release tag 一致、`versionCode` 单调递增。四处必须同步：`assets/tv-ui.js` 的 `APP_VERSION`、`build/windows/Program.cs` 的 `AppVersion`、`build/windows/TvPlayerWin.csproj` 的 `<Version>`、`build/android/app/build.gradle` 的 `versionName`；变体由 HTML 的 `<meta name="tv-variant">` 决定（`std` / `lite`），构建时自动写入，不用手改。
+版本号规则：`主版本.次版本`（如 `5.15`），对应 Release tag `v5.15`。安卓 `versionName` 与 Release tag 一致、`versionCode` 单调递增。四处必须同步：`assets/tv-ui.js` 的 `APP_VERSION`、`build/windows/Program.cs` 的 `AppVersion`、`build/windows/TvPlayerWin.csproj` 的 `<Version>`、`build/android/app/build.gradle` 的 `versionName`；变体由 HTML 的 `<meta name="tv-variant">` 决定（`std` / `lite`），构建时自动写入，不用手改。
 
 ## 电视 / 遥控器焦点
 
-- 顶栏「导入频道源」「电视模式」与侧栏「搜索框 + 频道类别按钮」、频道行、播控栏是同一条焦点链：频道行按 ↑ 到类别按钮，再按 ↑ 到顶栏；顶栏按 ↓ 回侧栏，再按 ↓ 回列表。
-- 电视模式下频道行 ↑↓ 仍是换台；到列表首行再按 ↑ 就跳出列表（不再被换台吃掉），末行按 ↓ 进播控栏。
+焦点对象只有五块，按屏幕位置从上到下连成一条环：**顶栏**（导入频道源 / 电视模式）→ **侧栏面板头**（搜索框 / 频道类别按钮）→ **频道列表** → **播放画面** → **播控栏**。方向键只做一件事：往那个方向走一格。
+
+| 当前位置 | ← | → | ↑ | ↓ |
+|---|---|---|---|---|
+| **播放画面**（默认焦点） | 快退 15s | 快进 30s | 顶栏 | 播控栏 |
+| 频道列表 | 面板头 | 画面 | 上一行（首行再 ↑ 到面板头） | 下一行（末行再 ↓ 到播控栏） |
+| 播控栏 | 左一个按钮 | 右一个按钮 | 画面 | 停住 |
+| 顶栏 | 左一个按钮 | 右一个按钮 | 停住 | 面板头 |
+| 面板头 | 左一个 | 右一个 | 顶栏 | 频道列表 |
+
+- **音量不用方向键**：直接按遥控器自带的音量键（安卓端按键透传给系统）；音量滑块不占方向键路径，免得焦点卡在滑块上。
+- **画面里 ←→ 是快退/快进**，不会把焦点卡死：如果这个直播源没有时移窗口，←→ 自动退回频道列表（并提示「该直播源未提供时移窗口」）。
+- **电视模式下焦点到频道行即换台**，换台后焦点停在新频道那一行不丢；到列表首行再按 ↑ 就跳出列表。
+- 画面获得焦点时四周有蓝色描边；点一下画面也会把焦点放到画面上（鼠标用户同样适用）。
+- **OK 键**：在按钮上=点击它；在画面上=播放/暂停；长按 OK=全屏切换。
+- 弹出的窗口（导入、类别、字幕设置）有焦点陷阱：方向键只在窗口内走，←→ 在同一排按钮/页签里横走，↑↓ 换排并在到顶到底时环回，返回键逐层关闭。安卓遥控器把按键转发到 `document.body` 的场景也走同一套逻辑。
+- **全屏时只有画面和左上「AI字幕」按钮可聚焦**：顶栏与播控栏在全屏下是 `visibility:hidden`，不会被焦点选中，焦点也不会掉进看不见的按钮里；返回键先退全屏。
+- 其它键：上下曲键 = 换台，0-9 = 直接选台，菜单键 / 右键菜单 = 导入频道源，返回键 = 逐层关闭（弹窗 → 欢迎层 → 全屏 → 错误提示）。
 - 弹出的窗口（导入、类别、字幕设置）有焦点陷阱：方向键只在窗口内走，←→ 在同一排按钮/页签里横走，返回键逐层关闭。安卓遥控器把按键转发到 `document.body` 的场景也走同一套逻辑。
 
 ## 安卓端兼容性
@@ -105,11 +121,11 @@ exe 约 141 MB，超过 GitHub 单文件 100 MB 限制，所以仓库只放源�
 
 ```powershell
 # 1) 改四处版本号（前端/Program.cs/csproj/build.gradle）+ bump HTML 里的 ?v=N，重建 exe ×2 / apk ×2 / 单文件版 ×2
-# 2) 建 Release（tag 形如 v5.14），上传六个附件——文件名必须带变体后缀，程序靠它挑包：
-#    - Windows 标准版：TVLivePlayer-Windows-x64-5.14.exe
-#    - Windows 兼容版：TVLivePlayer-Windows-x64-lite-5.14.exe
-#    - 安卓   标准版：TVLivePlayer-Android-5.14.apk
-#    - 安卓   兼容版：TVLivePlayer-Android-lite-5.14.apk
+# 2) 建 Release（tag 形如 v5.15），上传六个附件——文件名必须带变体后缀，程序靠它挑包：
+#    - Windows 标准版：TVLivePlayer-Windows-x64-5.15.exe
+#    - Windows 兼容版：TVLivePlayer-Windows-x64-lite-5.15.exe
+#    - 安卓   标准版：TVLivePlayer-Android-5.15.apk
+#    - 安卓   兼容版：TVLivePlayer-Android-lite-5.15.apk
 #    - 网页   标准版：tv-live-player-single.html
 #    - 网页   兼容版：tv-live-player-single-lite.html
 build\upload-release.ps1 -ReleaseId <id> -Paths dist\release\*

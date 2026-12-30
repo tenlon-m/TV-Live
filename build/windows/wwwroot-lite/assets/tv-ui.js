@@ -38,7 +38,7 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
 
   /* 当前程序版本：三端（网页 / Windows exe / 安卓 APK）统一用这一个号，
      安卓 versionName、Release tag 都跟它对齐，检测更新只比这个字符串。 */
-  var APP_VERSION = '5.14';
+  var APP_VERSION = '5.15';
   var REPO = 'tenlon-m/TV-Live';
   var REL_API = 'https://api.github.com/repos/' + REPO + '/releases/latest';
   var REL_PAGE = 'https://github.com/' + REPO + '/releases/latest';
@@ -1655,9 +1655,14 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
      现在按区域导航：顶栏 top → 面板头 head（搜索框 / 类别按钮）→ 频道行 rows → 控制栏 ctl；
      列表第一行再按 ↑ 跳面板头、最后一行按 ↓ 跳控制栏；有弹窗时一律走弹窗内的焦点陷阱。 */
 
+  /* 能看见、能聚焦的控件。全屏时 CSS 把 .topbar/.panel/.controls 设为 visibility:hidden，
+     这些元素 offsetParent 仍非空、focus() 却无效——必须按全屏时的可见性排除掉，否则焦点会"掉进暗格" */
   function visibleOf(nodes) {
+    var fs = document.body.classList.contains('fs');
     return Array.prototype.slice.call(nodes).filter(function (el) {
-      return el && el.offsetParent !== null && !el.closest('.hidden');
+      if (!el || el.offsetParent === null || el.closest('.hidden')) return false;
+      if (fs && (el.closest('.topbar') || el.closest('.panel') || el.closest('.controls'))) return false;
+      return true;
     });
   }
   function topItems() {
@@ -1669,8 +1674,17 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
   function rowItems() {
     return visibleOf(document.querySelectorAll('.list .ch'));
   }
+  // 播控栏里的按钮（滑块 input[type=range] 不算：它只用遥控器音量键/鼠标调，不该占方向键路径）
   function ctlItems() {
-    return visibleOf(document.querySelectorAll('.controls .focusable, .screen .fsbtn'));
+    return visibleOf(document.querySelectorAll('.controls .focusable, .screen .fsbtn')).filter(function (el) {
+      return !(el.tagName === 'INPUT' && String(el.type).toLowerCase() === 'range');
+    });
+  }
+  function screenItems() {
+    var s = document.getElementById('screen');
+    if (!s) return [];
+    // 全屏时 #screen 是 position:fixed，offsetParent 为 null，改用盒子是否绘制来判断
+    return s.offsetParent !== null || s.getClientRects().length ? [s] : [];
   }
 
   /* 打开中的弹窗（.mask 未隐藏）；后开的盖前面的，所以从后往前找 */
@@ -1682,6 +1696,18 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
   function modalItems(mask) {
     return visibleOf(mask.querySelectorAll('.focusable'));
   }
+
+  /* 画面里的叠加层（欢迎 / 错误）：它盖在画面上时就是当前场景，方向键只在它里面走 */
+  function openOverlay() {
+    var ids = ['ovError', 'ovIdle'];
+    for (var i = 0; i < ids.length; i++) {
+      var el = document.getElementById(ids[i]);
+      if (el && !el.classList.contains('hidden')) return el;
+    }
+    return null;
+  }
+  /* 记住最后一次停留的频道行：从画面按 ← 回列表时落到这一行，而不是弹回第一行 */
+  var lastRowEl = null;
   var Focus = {
     collect: function collect() {
       return {
@@ -1702,35 +1728,58 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
       navigate(dir);
     }
   };
+
+  /* v5.15 导航：五块区域按屏幕位置连成一条环，方向键只做"往那个方向走一格"，不做别的。
+       顶栏（导入/电视模式） → 侧栏面板头（搜索/类别） → 频道列表 → 播放画面 → 播控栏
+     - 列表：↑↓ 逐行（电视模式焦点到行即换台），首行再 ↑ 回面板头，末行再 ↓ 进播控栏
+     - 画面：← → 快退/快进，↑ 顶栏、↓ 播控栏、← 回上次停留的频道行
+     - 播控栏：←→ 横走，↑ 回画面、↓ 停住（到底）                                  */
   function navigate(dir) {
     var mask = openMask();
     if (mask) return navModal(mask, dir);
+    var ov = openOverlay();
+    if (ov) return navGroup(ov, dir);
     var cur = document.activeElement;
     var top = topItems(),
       head = headItems(),
       rows = rowItems(),
       ctl = ctlItems();
-    var inRows = !!(cur && cur.classList && cur.classList.contains('ch'));
-    var inTop = !!(cur && cur.closest && cur.closest('.topbar'));
-    var inHead = !!(cur && cur.closest && cur.closest('.panel-head'));
-    var inCtl = !!(cur && cur.closest && cur.closest('.controls'));
-
-    // 没有焦点（刚启动 / 点过画面）：上=面板头，下=频道列表首行
-    if (!cur || cur === document.body || !inRows && !inTop && !inHead && !inCtl) {
-      if (dir === 'up') {
-        var t = head[head.length - 1] || top[top.length - 1];
-        if (t) return _mark(t);
-        return;
+    var scr = screenItems();
+    var scrEl = scr[0] || null;
+    // 用"是否属于这一组"判断所在区域，而不是 closest('.controls')：
+    // 全屏字幕按钮 .fsbtn 在 #screen 里、不在 .controls 里，靠 closest 会被当成"无焦点"
+    var inRows = rows.indexOf(cur) >= 0;
+    var inTop = top.indexOf(cur) >= 0;
+    var inHead = head.indexOf(cur) >= 0;
+    var inCtl = ctl.indexOf(cur) >= 0;
+    var onScreen = !!(scrEl && cur === scrEl);
+    var upToTop = function upToTop() {
+      return _mark(top[top.length - 1] || head[head.length - 1] || cur);
+    };
+    var downToCtl = function downToCtl() {
+      return _mark(ctl[0] || scrEl || cur);
+    };
+    if (onScreen) {
+      if (dir === 'up') return upToTop();
+      if (dir === 'down') return downToCtl();
+      if (dir === 'left') {
+        var back = lastRowEl && lastRowEl.offsetParent !== null ? lastRowEl : rows[0];
+        return _mark(back || head[head.length - 1] || cur);
       }
+      return;
+    }
+
+    // 没有焦点（刚启动 / 点过空白）：↓ 直接进画面，↑ 去顶栏
+    if (!cur || cur === document.body || !inRows && !inTop && !inHead && !inCtl) {
+      if (dir === 'up') return upToTop();
       if (dir === 'down') {
-        var d = rows[0] || ctl[0];
-        if (d) return _mark(d);
-        return;
+        if (scrEl) return _mark(scrEl);
+        return downToCtl();
       }
       return;
     }
     if (inTop) {
-      if (dir === 'down') return _mark(head[0] || rows[0] || ctl[0]);
+      if (dir === 'down') return _mark(head[0] || rows[0] || scrEl || ctl[0]);
       if (dir === 'left' || dir === 'right') {
         var i = top.indexOf(cur),
           j = i + (dir === 'right' ? 1 : -1);
@@ -1739,8 +1788,8 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
       return; // 顶栏再往上没有了
     }
     if (inHead) {
-      if (dir === 'up') return _mark(top[top.length - 1] || head[0]);
-      if (dir === 'down') return _mark(rows[0] || ctl[0]);
+      if (dir === 'up') return upToTop();
+      if (dir === 'down') return _mark(rows[0] || scrEl || ctl[0]);
       if (dir === 'left' || dir === 'right') {
         var _i = head.indexOf(cur),
           _j = _i + (dir === 'right' ? 1 : -1);
@@ -1749,27 +1798,34 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
       return;
     }
     if (inCtl) {
-      if (dir === 'up') return _mark(rows.length ? rows[rows.length - 1] : head[head.length - 1] || top[top.length - 1]);
+      if (dir === 'up') return _mark(scrEl || rows[rows.length - 1] || head[head.length - 1]);
       if (dir === 'down') return;
       var _i2 = ctl.indexOf(cur),
         _j2 = _i2 + (dir === 'right' ? 1 : -1);
       if (_j2 >= 0 && _j2 < ctl.length) return _mark(ctl[_j2]);
-      if (_j2 < 0 && rows.length) return _mark(rows[0]);
       return;
     }
     if (inRows) {
       var _i3 = rows.indexOf(cur);
+      var goRow = function goRow(r, idx) {
+        if (state.tvMode && r.click) {
+          // 电视模式：焦点到行即换台。换台会重建整个列表，焦点随之掉回 body，按 data-idx 找回来
+          r.click();
+          var again = document.querySelector('.list .ch[data-idx="' + idx + '"]');
+          _mark(again && again.offsetParent !== null ? again : $('screen') || r);
+          return;
+        }
+        _mark(r);
+      };
       if (dir === 'up') {
-        if (_i3 <= 0) return _mark(head[head.length - 1] || top[top.length - 1]); // 到第一行再按 ↑ 跳出去
-        if (state.tvMode) return stepChannel(-1);
-        return _mark(rows[_i3 - 1]);
+        if (_i3 <= 0) return _mark(head[head.length - 1] || top[top.length - 1]);
+        return goRow(rows[_i3 - 1], _i3 - 1);
       }
       if (dir === 'down') {
-        if (_i3 >= rows.length - 1) return _mark(ctl[0] || rows[rows.length - 1]); // 到最后一行再按 ↓ 进控制栏
-        if (state.tvMode) return stepChannel(1);
-        return _mark(rows[_i3 + 1]);
+        if (_i3 >= rows.length - 1) return _mark(ctl[0] || scrEl || rows[rows.length - 1]);
+        return goRow(rows[_i3 + 1], _i3 + 1);
       }
-      if (dir === 'right') return _mark(ctl[0] || cur);
+      if (dir === 'right') return _mark(scrEl || ctl[0] || cur);
       if (dir === 'left') return _mark(head[head.length - 1] || cur);
     }
   }
@@ -1812,9 +1868,9 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
     return rows;
   }
 
-  /* 弹窗内：←→ 在同一行里横着走，↑↓ 换到上一/下一行并落到水平最近的那个控件；到顶到底环回 */
-  function navModal(mask, dir) {
-    var items = modalItems(mask);
+  /* 弹窗 / 欢迎层内：←→ 在同一行里横着走，↑↓ 换到上一/下一行并落到水平最近的那个控件；到顶到底环回 */
+  function navGroup(box, dir) {
+    var items = visibleOf(box.querySelectorAll('.focusable'));
     if (!items.length) return;
     var cur = document.activeElement;
     var rows = modalRows(items);
@@ -1849,12 +1905,16 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
     });
     _mark(best.el);
   }
+  function navModal(mask, dir) {
+    return navGroup(mask, dir);
+  }
   function _mark(el) {
     document.querySelectorAll('.focused').forEach(function (x) {
       return x.classList.remove('focused');
     });
     if (!el) return;
     el.classList.add('focused');
+    if (el.classList && el.classList.contains('ch')) lastRowEl = el;
     try {
       el.focus({
         preventScroll: true
@@ -1912,11 +1972,6 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
     PageDown: ['next', null]
   };
 
-  // 焦点是否在频道行上（电视模式主状态）
-  function onChannelRow() {
-    var cur = document.activeElement;
-    return !!(cur && cur.classList && cur.classList.contains('ch'));
-  }
   // bind() 里定义的 doSeek 通过此引用暴露给 onKey（模块级闭包桥）
   var _doSeek = null;
   function onKey(e) {
@@ -1928,26 +1983,38 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
     // 文本类输入框：左右键留给光标；上下键交给焦点导航（否则进了输入框就再也出不来）
     var isText = tag === 'TEXTAREA' || tag === 'INPUT' && ['text', 'search', 'number', 'password', 'url', 'email', 'tel'].indexOf(itype) >= 0;
     var isSel = tag === 'SELECT';
+    var isRange = tag === 'INPUT' && itype === 'range'; // 音量/字号滑块：左右键调值，上下键仍可走出滑块
     if ((isText || isSel) && !(key === 'Escape' || code === 'Escape')) {
       if (isSel) return; // 下拉框的上下键要改选项，不抢
       if (key !== 'ArrowUp' && key !== 'ArrowDown') return; // 其余按键交给输入框自己
     }
+    if (isRange && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
     var m = KEYMAP[key] || KEYMAP[code];
     if (m) {
       if (e.preventDefault) e.preventDefault();
       var act = m[0];
       var mask = openMask();
+      var ov = mask ? null : openOverlay();
       if (act === 'ok') {
         var cur = document.activeElement;
-        if (cur && cur !== document.body && cur.click) cur.click();else TVPlayer.toggle();
+        var scr = document.getElementById('screen');
+        if (ov && (!cur || cur === document.body)) {
+          var b = visibleOf(ov.querySelectorAll('.focusable'));
+          if (b.length) b[0].click();
+          return;
+        }
+        if (cur && cur !== document.body && cur !== scr && cur.click) cur.click();else TVPlayer.toggle(); // 焦点在画面/空白：OK = 播放暂停
         return;
       }
       if (act === 'back') {
-        // 返回键逐层退出：弹窗 → CSS 兜底全屏 → 错误提示层。
+        // 返回键逐层退出：弹窗 → 欢迎层 → CSS 兜底全屏 → 错误提示层。
         // window.__backHandled 供安卓宿主判断"网页已消费返回"，否则宿主继续网页后退/退出
         var handled = false;
         if (mask) {
           if (mask.id === 'catModal') closeCats();else if (mask.id === 'importModal') closeImport();else if (mask.id === 'editModal') closeEditor();else if ($('btnSubClose') && mask === $('subModal')) $('btnSubClose').click();else mask.classList.add('hidden');
+          handled = true;
+        } else if (ov && ov.id === 'ovIdle') {
+          dismissIdle();
           handled = true;
         } else if (document.body.classList.contains('fs')) {
           cssFs(false);
@@ -1973,28 +2040,14 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
         stepChannel(-1);
         return;
       }
-      if (!mask && state.tvMode && act === 'left' && onChannelRow()) {
-        // 电视模式 + 焦点在频道行：← = 时移快退 15s（按住连发即持续快退）。
-        // → 键保留"跳控制栏"（遥控器进入控制栏的唯一通道，不能抢）。
-        if (_doSeek) _doSeek(-15);
-        return;
-      }
-      if (!mask && state.tvMode && document.activeElement === document.body) {
-        // 无焦点控件（刚启动/点击画面后）：←→ 时移快退/快进，↑↓ 直接换台
-        if (act === 'left' && _doSeek) {
-          _doSeek(-15);
+      // 画面区（焦点在 #screen）：左右 = 快退 15s / 快进 30s，与播控栏那两个按钮同一套时移
+      if (!mask && !ov && document.activeElement === document.getElementById('screen')) {
+        if (act === 'left') {
+          if (!_doSeek || !_doSeek(-15)) navigate('left');
           return;
         }
-        if (act === 'right' && _doSeek) {
-          _doSeek(15);
-          return;
-        }
-        if (act === 'up') {
-          stepChannel(-1);
-          return;
-        }
-        if (act === 'down') {
-          stepChannel(1);
+        if (act === 'right') {
+          if (!_doSeek || !_doSeek(30)) navigate('right');
           return;
         }
       }
@@ -2915,6 +2968,8 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
     $('screen').addEventListener('click', function (e) {
       // 覆盖层内的按钮不触发画面切换
       if (e.target.closest('.overlay .box') || e.target.closest('.osd')) return;
+      // 点画面就把遥控器焦点放到画面上：此后左右键快退快进、上下键跳顶栏/播控栏
+      _mark($('screen'));
       if (!state.currentId) return;
       var now = Date.now();
       if (now - lastScreenClick < 320) {
@@ -3018,9 +3073,10 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
       var t = TVPlayer.seekBy(sec);
       if (t === null || t === undefined) {
         toast(sec < 0 ? '该直播源未提供时移窗口，无法回退' : '已到可快进的边缘', 'err');
-      } else {
-        flashOsd();
+        return false; // 没时移窗口时返回 false：画面里的 ←→ 改去列表/别的去处，不再把遥控器卡死在画面上
       }
+      flashOsd();
+      return true;
     }
     _doSeek = doSeek; /* 供 onKey 的遥控器 ←→ 时移使用 */
     $('btnBack15').onclick = function () {
@@ -3159,7 +3215,7 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
       document.body.classList.toggle('tv', state.tvMode);
       $('btnTv').textContent = state.tvMode ? '退出电视模式' : '电视模式';
       save();
-      toast(state.tvMode ? '电视模式：字号放大、遥控器上下换台、焦点即选' : '已切回桌面模式', 'ok');
+      toast(state.tvMode ? '电视模式：字号放大，方向键移动焦点（频道行上↑↓即换台），画面里←→快退快进' : '已切回桌面模式', 'ok');
       Focus.refocus();
     };
     document.addEventListener('keydown', onKey);
@@ -3291,16 +3347,20 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
         playAt(list.length ? list : [last], last);
         // ③ playAt 之后重新取行，才能标记到真实存在的节点并滚动定位
         var rows = document.querySelectorAll('.list .ch');
-        if (idx >= 0 && rows[idx]) _mark(rows[idx]);else {
-          var r = document.querySelector('.list .ch');
-          if (r) _mark(r);
-        }
+        var idxFocus = idx >= 0 && rows[idx] ? rows[idx] : document.querySelector('.list .ch');
+        if (idxFocus) _mark(idxFocus);
         toast('已恢复上次频道：' + last.name, 'ok');
-      } else {
-        // 默认焦点落在频道列表首行，遥控器即按即用
-        var _r = document.querySelector('.list .ch');
-        if (_r) _mark(_r);
       }
+      // 启动后的默认焦点：欢迎层还开着就落它第一个按钮，否则直接落画面
+      // （画面是遥控器的主状态：左右快退快进、上下跳顶栏/播控栏，OK 播放暂停）
+      var idle = $('ovIdle');
+      var startFocus = null;
+      if (idle && !idle.classList.contains('hidden')) {
+        var b = visibleOf(idle.querySelectorAll('.focusable'));
+        startFocus = b[0] || null;
+      }
+      if (!startFocus) startFocus = $('screen') || document.querySelector('.list .ch');
+      if (startFocus) _mark(startFocus);
     }, 100);
     var p = TVBridge.probe();
     if (!p.present && location.protocol === 'file:') {

@@ -8,7 +8,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>电视直播播放器</AssemblyName>
     <RootNamespace>TvPlayer</RootNamespace>
-    <Version>5.14</Version>
+    <Version>5.15</Version>
     <Company>本地自建</Company>
     <Product>电视直播播放器（纯导入式）</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>

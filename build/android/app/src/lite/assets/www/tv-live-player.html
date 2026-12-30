@@ -359,6 +359,13 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
 /* 焦点落在频道行上时只加环、不改底色，别把"正在播放"的橙色底盖掉 */
 .ch.focusable.focused{background:var(--panel2)}
 .ch.on.focusable.focused{background:linear-gradient(90deg,rgba(255,171,46,.19),rgba(255,171,46,.04));border-color:rgba(255,171,46,.75)}
+/* 焦点落在画面区（#screen）时用内描边，别让外环撑出布局：这是遥控器的"播放态"，
+   此时左右键快退/快进、上键到顶栏、下键到播控栏。
+   注意：video 铺满整块，box-shadow 内阴影会被它盖住，所以描边用 ::after 叠在最上层 */
+.screen.focusable.focused{box-shadow:inset 0 0 0 3px var(--accent2),inset 0 0 0 8px rgba(61,123,255,.18);border-radius:0}
+.screen.focusable.focused::after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:6;
+  border:3px solid var(--accent2);box-shadow:inset 0 0 0 6px rgba(61,123,255,.22);pointer-events:none}
+.screen:focus{outline:none}
 
 /* SECTION: toast */
 #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:90;
@@ -540,7 +547,7 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
   .list{padding:4px 6px 12px}
 }
 </style>
-<link rel="stylesheet" href="assets/compat.css?v=32">
+<link rel="stylesheet" href="assets/compat.css?v=33">
 </head>
 <body class="tv">
 <div id="app">
@@ -580,7 +587,7 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
 
     <!-- SECTION: video view -->
     <section class="view">
-      <div class="screen" id="screen">
+      <div class="screen focusable" id="screen" tabindex="0" title="画面：左右键快退/快进，上下键跳到顶栏/播控栏">
         <div class="native-host" id="nativeHost"></div>
         <video id="video" playsinline></video>
 
@@ -664,7 +671,7 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
           </span>
           <button class="btn sm focusable" id="btnRebuild">重建当前源</button>
         </span>
-        <span class="kbd"><b>↑↓</b>换台 <b>←</b>快退15s <b>→</b>控制栏 <b>OK</b>播放 <b>[ ]</b>快退/快进 <b>L</b>回直播 <b>0-9</b>数字选台 <b>菜单</b>导入 <b>返回</b>关闭</span>
+        <span class="kbd"><b>方向键</b>移动焦点 <b>画面里 ←→</b>快退15s/快进30s <b>画面里 ↑↓</b>顶栏/播控栏 <b>OK</b>确定·播放 <b>上下曲键</b>换台 <b>0-9</b>选台 <b>菜单</b>导入 <b>返回</b>关闭</span>
       </div>
     </section>
   </div>
@@ -1014,25 +1021,25 @@ label.lab{display:block;font-size:12.5px;color:var(--txt-mute);margin:12px 0 5px
 <div id="toast"></div>
 
 <!-- 载入顺序：播放库 → 自检测试流 → 解析器 → 在线源登记 → 宿主桥接 → 健康检测 → 播放控制 → 界面 -->
-<!-- ?v=32 是缓存版本号：改了脚本就把这个数字加一，WebView2 就不会再吃旧缓存 -->
+<!-- ?v=33 是缓存版本号：改了脚本就把这个数字加一，WebView2 就不会再吃旧缓存 -->
 <!-- 兼容版（lite）专用：ES5 polyfill + CSS 变量补丁。改动请改 build/make-lite.cjs 再重新生成 -->
-<script src="assets/corejs.min.js?v=32"></script>
-<script src="assets/regenerator.js?v=32"></script>
-<script src="assets/lite-shim.js?v=32"></script>
-<script src="assets/css-vars-ponyfill.min.js?v=32"></script>
+<script src="assets/corejs.min.js?v=33"></script>
+<script src="assets/regenerator.js?v=33"></script>
+<script src="assets/lite-shim.js?v=33"></script>
+<script src="assets/css-vars-ponyfill.min.js?v=33"></script>
 <script>
 document.addEventListener("DOMContentLoaded", function () {
   try { if (window.cssVars) cssVars({ onlyLegacy: true, silent: true, watch: true }); } catch (e) {}
 });
 </script>
-<script src="assets/hls.min.js?v=32"></script>
-<script src="assets/tv-data-sample.js?v=32"></script>
-<script src="assets/tv-source-parser.js?v=32"></script>
-<script src="assets/tv-online-sources.js?v=32"></script>
-<script src="assets/tv-bridge.js?v=32"></script>
-<script src="assets/tv-health.js?v=32"></script>
-<script src="assets/tv-player.js?v=32"></script>
-<script src="assets/tv-ui.js?v=32"></script>
-<script src="assets/tv-subtitle.js?v=32"></script>
+<script src="assets/hls.min.js?v=33"></script>
+<script src="assets/tv-data-sample.js?v=33"></script>
+<script src="assets/tv-source-parser.js?v=33"></script>
+<script src="assets/tv-online-sources.js?v=33"></script>
+<script src="assets/tv-bridge.js?v=33"></script>
+<script src="assets/tv-health.js?v=33"></script>
+<script src="assets/tv-player.js?v=33"></script>
+<script src="assets/tv-ui.js?v=33"></script>
+<script src="assets/tv-subtitle.js?v=33"></script>
 </body>
 </html>

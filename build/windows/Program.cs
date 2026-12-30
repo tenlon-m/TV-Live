@@ -43,7 +43,7 @@ namespace TvPlayer
     public sealed class MainForm : Form
     {
         /// 程序版本：与页面里的 APP_VERSION、安卓 versionName、GitHub Release tag 三处保持一致
-        private const string AppVersion = "5.14";
+        private const string AppVersion = "5.15";
 
         /// 安装包变体：std = 标准版（现代 WebView，ES2017 前端）；lite = 兼容版（ES5 + polyfill，老 WebView）
         /// 由 csproj 的 LiteVariant 属性注入 LITE 符号，两个 exe 各认自己的 Release 附件，互不串装。
